@@ -1321,9 +1321,9 @@ static bool nfsd4_cb_sequence_done(struct rpc_task *task, struct nfsd4_callback 
 		goto requeue;
 	case -NFS4ERR_DELAY:
 		cb->cb_seq_status = 1;
-		if (!rpc_restart_call(task)) {
+		if (RPC_SIGNALLED(task) || !rpc_restart_call(task)) {
 			rcu_read_unlock();
-			goto out;
+			goto requeue;
 		}
 		rpc_delay(task, 2 * HZ);
 		rcu_read_unlock();
@@ -1345,14 +1345,16 @@ static bool nfsd4_cb_sequence_done(struct rpc_task *task, struct nfsd4_callback 
 
 	trace_nfsd_cb_free_slot(task, cb, session);
 	rcu_read_unlock();
-
-	if (RPC_SIGNALLED(task))
-		goto requeue;
-out:
 	return ret;
 retry_nowait:
-	rpc_restart_call_prepare(task);
-	goto out;
+	/*
+	 * RPC_SIGNALLED() means that the rpc_client is being torn down and
+	 * (possibly) recreated. Requeue the call in that case.
+	 */
+	if (!RPC_SIGNALLED(task)) {
+		if (rpc_restart_call_prepare(task))
+			return false;
+	}
 requeue:
 	nfsd4_requeue_cb(task, cb);
 	return false;
