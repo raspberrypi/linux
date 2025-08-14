@@ -42,3 +42,5 @@
 &pm {
 	/delete-property/ system-power-controller;
 };
+
+#include "bcm2711-rpi-400-ds.dtsi"

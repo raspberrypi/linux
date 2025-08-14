@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /dts-v1/;
+#include "bcm2711-rpi-4-b-ds-pre.dtsi"
 #include "bcm2711.dtsi"
 #include "bcm2711-rpi.dtsi"
 #include "bcm283x-rpi-led-deprecated.dtsi"
@@ -270,3 +271,5 @@
 &wifi_pwrseq {
 	reset-gpios = <&expgpio 1 GPIO_ACTIVE_LOW>;
 };
+
+#include "bcm2711-rpi-4-b-ds.dtsi"

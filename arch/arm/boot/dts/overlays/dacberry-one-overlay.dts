@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-2.0
+// Definitions for the OSA Electronics DACBerry ONE (DBO4016N)
+// PCM5142 without master clock (PLL from BCK) and WM8804 S/PDIF transceiver,
+// which is the I2S clock provider.
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target = <&i2s_clk_consumer>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@1 {
+		target = <&i2c1>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			dacberry_dac: pcm5142@4c {
+				#sound-dai-cells = <0>;
+				compatible = "ti,pcm5142";
+				reg = <0x4c>;
+				AVDD-supply = <&vdd_3v3_reg>;
+				DVDD-supply = <&vdd_3v3_reg>;
+				CPVDD-supply = <&vdd_3v3_reg>;
+				status = "okay";
+			};
+
+			dacberry_spdif: wm8804@3b {
+				#sound-dai-cells = <0>;
+				compatible = "wlf,wm8804";
+				reg = <0x3b>;
+				PVDD-supply = <&vdd_3v3_reg>;
+				DVDD-supply = <&vdd_3v3_reg>;
+				status = "okay";
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&sound>;
+		dacberry: __overlay__ {
+			compatible = "osaelectronics,dacberry-one";
+			i2s-controller = <&i2s_clk_consumer>;
+			osaelectronics,dac = <&dacberry_dac>;
+			osaelectronics,spdif = <&dacberry_spdif>;
+			status = "okay";
+		};
+	};
+
+	__overrides__ {
+		24db_digital_gain = <&dacberry>,"osaelectronics,24db-digital-gain?";
+	};
+};
