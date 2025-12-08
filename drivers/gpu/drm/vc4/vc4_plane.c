@@ -1701,6 +1701,7 @@ static int vc4_plane_mode_set(struct drm_plane *plane,
 	 * The pointers may be any byte address.
 	 */
 	vc4_state->ptr0_offset[0] = vc4_state->dlist_count;
+	vc4_state->ptr0_src_offset = offsets[0];
 
 	for (i = 0; i < num_planes; i++) {
 		struct drm_gem_dma_object *bo = drm_fb_dma_get_gem_obj(fb, i);
@@ -2171,6 +2172,8 @@ static int vc6_plane_mode_set(struct drm_plane *plane,
 
 		/* Pointer Word 0 */
 		vc4_state->ptr0_offset[i] = vc4_state->dlist_count;
+		if (!i)
+			vc4_state->ptr0_src_offset = offsets[idx];
 		vc4_dlist_write(vc4_state,
 				(rotation & DRM_MODE_REFLECT_Y ? SCALER6_PTR0_VFLIP : 0) |
 				/*
@@ -2400,10 +2403,12 @@ u32 vc4_plane_dlist_size(const struct drm_plane_state *state)
  */
 void vc4_plane_async_set_fb(struct drm_plane *plane, struct drm_framebuffer *fb)
 {
-	struct vc4_plane_state *vc4_state = to_vc4_plane_state(plane->state);
+	struct drm_plane_state *state = plane->state;
+	struct vc4_plane_state *vc4_state = to_vc4_plane_state(state);
 	struct drm_gem_dma_object *bo = drm_fb_dma_get_gem_obj(fb, 0);
 	struct vc4_dev *vc4 = to_vc4_dev(plane->dev);
-	dma_addr_t dma_addr = bo->dma_addr + fb->offsets[0];
+	dma_addr_t dma_addr = bo->dma_addr + fb->offsets[0] +
+			      vc4_state->ptr0_src_offset;
 	int idx;
 
 	if (!drm_dev_enter(plane->dev, &idx))
