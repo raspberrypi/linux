@@ -120,8 +120,6 @@ int skb_gro_receive(struct sk_buff *p, struct sk_buff *skb)
 		if (NAPI_GRO_CB(skb)->proto != IPPROTO_TCP ||
 		    NAPI_GRO_CB(skb)->encap_mark ||
 		    p->encapsulation ||
-		    (p->protocol == htons(ETH_P_IPV6) &&
-		     p->mac_header < sizeof(struct hop_jumbo_hdr)) ||
 		    (p->protocol != htons(ETH_P_IPV6) &&
 		     p->protocol != htons(ETH_P_IP)))
 			return -E2BIG;
