@@ -1844,6 +1844,11 @@ static int brcm_pcie_start_link(struct brcm_pcie *pcie)
 
 	brcm_pcie_stats_trigger(pcie, 0);
 
+	/* Disable CLKREQ# input prior to link-up */
+	tmp = readl(pcie->base + HARD_DEBUG(pcie));
+	tmp &= ~PCIE_CLKREQ_MASK;
+	writel(tmp, pcie->base + HARD_DEBUG(pcie));
+
 	/* Unassert the fundamental reset */
 	if (pcie->tperst_clk_ms) {
 		/*
