@@ -1092,6 +1092,16 @@ int gpiochip_add_hog(struct gpio_chip *gc, struct fwnode_handle *fwnode)
 				gpiospec.args[j] = gpios[i * cells + j];
 
 			desc = of_gpiochip_get_hog_desc(gc, &gpiospec, &lflags);
+			/*
+			 * For gpio chips that share an of_node (e.g. multiple
+			 * banks per IP block like gpio-brcmstb), hogs may be
+			 * defined on the shared parent but only apply to one
+			 * chip. of_xlate returns -EINVAL when the GPIO is out
+			 * of range for this chip; skip those hogs rather than
+			 * failing chip registration.
+			 */
+			if (desc == ERR_PTR(-EINVAL))
+				continue;
 			if (IS_ERR(desc))
 				return PTR_ERR(desc);
 
