@@ -82,6 +82,7 @@ static void v9fs_issue_read(struct netfs_io_subrequest *subreq)
 	struct p9_fid *fid = rreq->netfs_priv;
 	unsigned long long pos = subreq->start + subreq->transferred;
 	int total, err;
+	size_t to_read = iov_iter_count(&subreq->io_iter);
 
 	total = p9_client_read(fid, pos, &subreq->io_iter, &err);
 
@@ -90,6 +91,8 @@ static void v9fs_issue_read(struct netfs_io_subrequest *subreq)
 	if (subreq->rreq->origin != NETFS_DIO_READ)
 		__set_bit(NETFS_SREQ_CLEAR_TAIL, &subreq->flags);
 	if (pos + total >= i_size_read(rreq->inode))
+		__set_bit(NETFS_SREQ_HIT_EOF, &subreq->flags);
+	if (!err && !total && to_read)
 		__set_bit(NETFS_SREQ_HIT_EOF, &subreq->flags);
 
 	if (!err)
