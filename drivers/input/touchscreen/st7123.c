@@ -16,6 +16,10 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 
+#if IS_ENABLED(CONFIG_DRM_PANEL)
+#include <drm/drm_panel.h>
+#endif
+
 #define ST7123_TS_NAME			"st7123"
 
 #define ST7123_STATUS_REG		0x0001
@@ -25,6 +29,11 @@
 #define ST7123_TOUCH_INFO		0x0010
 #define ST7123_MISC_INFO		0x00f0
 #define ST7123_CHIP_ID			0x00f4
+#define ST7123_MISC_CONTROL_REG		0x00f1
+#define ST7123_MISC_SWU_FLAG		BIT(7)
+#define ST7123_SWK_POLL_INTERVAL_MS	200
+#define ST7123_SWK_GESTURE_ID_NONE	0x00
+#define ST7123_SWK_GESTURE_FAIL		0xff
 
 #define ST7123_CHIP_ID_VALUE		0x83
 #define ST7123_MISC_COORD_CHKSUM	BIT(4)
@@ -47,9 +56,18 @@ struct st7123_ts_data {
 	u8 max_touches;
 	bool has_coord_checksum;
 	bool suspended;
+	bool swk_active;
+	u8 swk_last_gesture;
+#if IS_ENABLED(CONFIG_DRM_PANEL)
+	struct drm_panel_follower panel_follower;
+#endif
 	u8 coord_buf[ST7123_TOUCH_HEADER_LEN +
 		     ST7123_MAX_SUPPORTED_TOUCHES * ST7123_TOUCH_STRIDE + 1];
 };
+
+#if IS_ENABLED(CONFIG_DRM_PANEL)
+static const struct drm_panel_follower_funcs st7123_panel_follower_funcs;
+#endif
 
 static int st7123_read(struct st7123_ts_data *ts, u16 reg, void *buf, u16 len)
 {
@@ -200,7 +218,7 @@ static int st7123_wait_ready(struct st7123_ts_data *ts)
 	int ret;
 	int i;
 
-	for (i = 0; i < 100; i++) {
+	for (i = 0; i < 5000; i++) {
 		ret = st7123_read(ts, ST7123_STATUS_REG, &status,
 				  sizeof(status));
 		if (!ret && ((status & 0x0f) == 0x00 || (status & 0x0f) == 0x04))
@@ -255,7 +273,6 @@ static int st7123_report_touch_data(struct st7123_ts_data *ts)
 
 		checksum = st7123_checksum(ts->coord_buf, read_len - 1);
 		if (checksum != ts->coord_buf[read_len - 1]) {
-			dev_warn(dev, "touch checksum mismatch\n");
 			return -EIO;
 		}
 	}
@@ -288,12 +305,77 @@ static int st7123_report_touch_data(struct st7123_ts_data *ts)
 	return 0;
 }
 
+static int st7123_set_smart_wake_up(struct st7123_ts_data *ts, bool enable)
+{
+	u8 ctrl;
+	int ret;
+
+	ret = st7123_read(ts, ST7123_MISC_CONTROL_REG, &ctrl, sizeof(ctrl));
+	if (ret)
+		return ret;
+
+	if (enable)
+		ctrl |= ST7123_MISC_SWU_FLAG;
+	else
+		ctrl &= ~ST7123_MISC_SWU_FLAG;
+
+	return st7123_write(ts, ST7123_MISC_CONTROL_REG, &ctrl, sizeof(ctrl));
+}
+
+static void st7123_report_wake_tap(struct st7123_ts_data *ts)
+{
+	input_mt_slot(ts->input, 0);
+	input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, true);
+	input_sync(ts->input);
+
+	input_mt_slot(ts->input, 0);
+	input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, false);
+	input_sync(ts->input);
+}
+
+static int st7123_report_swk(struct st7123_ts_data *ts)
+{
+	struct device *dev = &ts->client->dev;
+	int read_len;
+	int ret;
+	u8 gesture;
+
+	read_len = ST7123_TOUCH_HEADER_LEN +
+		   ts->max_touches * ST7123_TOUCH_STRIDE;
+	if (ts->has_coord_checksum)
+		read_len++;
+
+	ret = st7123_read(ts, ST7123_TOUCH_INFO, ts->coord_buf, read_len);
+	if (ret) {
+		dev_warn(dev, "failed to read gesture data: %d\n", ret);
+		return ret;
+	}
+
+	gesture = ts->coord_buf[2];
+
+	if (gesture == ST7123_SWK_GESTURE_ID_NONE ||
+	    gesture == ST7123_SWK_GESTURE_FAIL)
+		return 0;
+
+	if (gesture == ts->swk_last_gesture)
+		return 0;
+
+	dev_info(dev, "wake gesture 0x%02x\n", gesture);
+
+	st7123_report_wake_tap(ts);
+	ts->swk_last_gesture = gesture;
+
+	return 0;
+}
+
 static void st7123_poll(struct input_dev *input)
 {
 	struct st7123_ts_data *ts = input_get_drvdata(input);
 
 	mutex_lock(&ts->lock);
-	if (!ts->suspended)
+	if (ts->swk_active)
+		st7123_report_swk(ts);
+	else if (!ts->suspended)
 		st7123_report_touch_data(ts);
 	mutex_unlock(&ts->lock);
 }
@@ -303,7 +385,9 @@ static irqreturn_t st7123_irq_thread(int irq, void *dev_id)
 	struct st7123_ts_data *ts = dev_id;
 
 	mutex_lock(&ts->lock);
-	if (!ts->suspended)
+	if (ts->swk_active)
+		st7123_report_swk(ts);
+	else if (!ts->suspended)
 		st7123_report_touch_data(ts);
 	mutex_unlock(&ts->lock);
 
@@ -410,11 +494,28 @@ static int st7123_probe(struct i2c_client *client)
 		input_set_poll_interval(input, ST7123_POLL_INTERVAL_MS);
 	}
 
+#if IS_ENABLED(CONFIG_DRM_PANEL)
+	ts->panel_follower.funcs = &st7123_panel_follower_funcs;
+	ret = devm_drm_panel_add_follower(dev, &ts->panel_follower);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to add panel follower\n");
+#endif
+
 	ret = input_register_device(input);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to register input\n");
 
 	return 0;
+}
+
+static void st7123_shutdown(struct i2c_client *client)
+{
+	struct st7123_ts_data *ts = i2c_get_clientdata(client);
+
+	if (!ts->reset_gpio)
+		return;
+
+	gpiod_set_value_cansleep(ts->reset_gpio, 1);
 }
 
 static int st7123_suspend(struct device *dev)
@@ -431,10 +532,16 @@ static int st7123_suspend(struct device *dev)
 	}
 
 	mutex_lock(&ts->lock);
+	if (ts->suspended) {
+		mutex_unlock(&ts->lock);
+		return 0;
+	}
 	ts->suspended = true;
 	st7123_report_all_up(ts);
-	if (!wakeup)
-		st7123_powerdown(ts, true);
+	st7123_set_smart_wake_up(ts, true);
+	st7123_powerdown(ts, true);
+	ts->swk_active = true;
+	input_set_poll_interval(ts->input, ST7123_SWK_POLL_INTERVAL_MS);
 	mutex_unlock(&ts->lock);
 
 	return 0;
@@ -447,7 +554,17 @@ static int st7123_resume(struct device *dev)
 	bool wakeup = device_may_wakeup(dev);
 
 	mutex_lock(&ts->lock);
-	if (!wakeup) {
+	if (!ts->suspended) {
+		mutex_unlock(&ts->lock);
+		return 0;
+	}
+
+	if (ts->swk_active) {
+		st7123_powerdown(ts, false);
+		ts->swk_active = false;
+		ts->swk_last_gesture = 0;
+		input_set_poll_interval(ts->input, ST7123_POLL_INTERVAL_MS);
+	} else if (!wakeup) {
 		st7123_powerdown(ts, false);
 		st7123_reset(ts);
 	}
@@ -463,6 +580,29 @@ static int st7123_resume(struct device *dev)
 
 	return 0;
 }
+
+#if IS_ENABLED(CONFIG_DRM_PANEL)
+static int st7123_panel_prepared(struct drm_panel_follower *follower)
+{
+	struct st7123_ts_data *ts = container_of(follower,
+					struct st7123_ts_data,
+					panel_follower);
+	return st7123_resume(&ts->client->dev);
+}
+
+static int st7123_panel_unpreparing(struct drm_panel_follower *follower)
+{
+	struct st7123_ts_data *ts = container_of(follower,
+					struct st7123_ts_data,
+					panel_follower);
+	return st7123_suspend(&ts->client->dev);
+}
+
+static const struct drm_panel_follower_funcs st7123_panel_follower_funcs = {
+	.panel_prepared = st7123_panel_prepared,
+	.panel_unpreparing = st7123_panel_unpreparing,
+};
+#endif
 
 static DEFINE_SIMPLE_DEV_PM_OPS(st7123_pm_ops, st7123_suspend, st7123_resume);
 
@@ -480,6 +620,7 @@ MODULE_DEVICE_TABLE(of, st7123_of_match);
 
 static struct i2c_driver st7123_driver = {
 	.probe = st7123_probe,
+	.shutdown = st7123_shutdown,
 	.id_table = st7123_id,
 	.driver = {
 		.name = ST7123_TS_NAME,
