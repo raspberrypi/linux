@@ -1789,6 +1789,7 @@ static const struct mtk_hdmi_conf mtk_hdmi_conf_mt2701 = {
 };
 
 static const struct mtk_hdmi_conf mtk_hdmi_conf_mt8167 = {
+	.tz_disabled = true,
 	.max_mode_clock = 148500,
 	.cea_modes_only = true,
 };
