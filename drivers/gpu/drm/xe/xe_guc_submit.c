@@ -1238,6 +1238,7 @@ guc_exec_queue_timedout_job(struct drm_sched_job *drm_job)
 	pid_t pid = -1;
 	int i = 0;
 	bool wedged = false, skip_timeout_check;
+	int idx;
 
 	/*
 	 * TDR has fired before free job worker. Common if exec queue
@@ -1247,6 +1248,11 @@ guc_exec_queue_timedout_job(struct drm_sched_job *drm_job)
 	 */
 	if (test_bit(DMA_FENCE_FLAG_SIGNALED_BIT, &job->fence->flags))
 		return DRM_GPU_SCHED_STAT_NO_HANG;
+
+	if (!drm_dev_enter(&xe->drm, &idx)) {
+		xe_sched_job_set_error(job, -ENODEV);
+		return DRM_GPU_SCHED_STAT_NO_HANG;
+	}
 
 	/* Kill the run_job entry point */
 	xe_sched_submission_stop(sched);
@@ -1423,6 +1429,7 @@ trigger_reset:
 	/* Start fence signaling */
 	xe_hw_fence_irq_start(q->fence_irq);
 
+	drm_dev_exit(idx);
 	return DRM_GPU_SCHED_STAT_RESET;
 
 sched_enable:
@@ -1434,6 +1441,7 @@ rearm:
 	 * some thought, do this in a follow up.
 	 */
 	xe_sched_submission_start(sched);
+	drm_dev_exit(idx);
 	return DRM_GPU_SCHED_STAT_NO_HANG;
 }
 
