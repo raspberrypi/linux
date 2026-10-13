@@ -12,6 +12,7 @@
 #include <linux/dma-fence-array.h>
 #include <linux/math64.h>
 
+#include <drm/drm_drv.h>
 #include <drm/drm_managed.h>
 
 #include "abi/guc_actions_abi.h"
@@ -1070,10 +1071,12 @@ guc_exec_queue_timedout_job(struct drm_sched_job *drm_job)
 	struct xe_gpu_scheduler *sched = &q->guc->sched;
 	struct xe_guc *guc = exec_queue_to_guc(q);
 	const char *process_name = "no process";
+	struct xe_device *xe = guc_to_xe(guc);
 	int err = -ETIME;
 	pid_t pid = -1;
 	int i = 0;
 	bool wedged, skip_timeout_check;
+	int idx;
 
 	/*
 	 * TDR has fired before free job worker. Common if exec queue
@@ -1082,6 +1085,14 @@ guc_exec_queue_timedout_job(struct drm_sched_job *drm_job)
 	 * lost.
 	 */
 	if (test_bit(DMA_FENCE_FLAG_SIGNALED_BIT, &job->fence->flags)) {
+		xe_sched_add_pending_job(sched, job);
+		xe_sched_submission_start(sched);
+
+		return DRM_GPU_SCHED_STAT_NOMINAL;
+	}
+
+	if (!drm_dev_enter(&xe->drm, &idx)) {
+		xe_sched_job_set_error(job, -ENODEV);
 		xe_sched_add_pending_job(sched, job);
 		xe_sched_submission_start(sched);
 
@@ -1227,6 +1238,7 @@ trigger_reset:
 	/* Start fence signaling */
 	xe_hw_fence_irq_start(q->fence_irq);
 
+	drm_dev_exit(idx);
 	return DRM_GPU_SCHED_STAT_NOMINAL;
 
 sched_enable:
@@ -1240,6 +1252,7 @@ rearm:
 	xe_sched_add_pending_job(sched, job);
 	xe_sched_submission_start(sched);
 
+	drm_dev_exit(idx);
 	return DRM_GPU_SCHED_STAT_NOMINAL;
 }
 
