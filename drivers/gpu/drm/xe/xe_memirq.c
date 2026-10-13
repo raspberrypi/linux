@@ -391,6 +391,7 @@ void xe_memirq_handler(struct xe_memirq *memirq)
 	struct xe_hw_engine *hwe;
 	enum xe_hw_engine_id id;
 	struct iosys_map map;
+	unsigned long flags;
 	unsigned int gtid;
 	struct xe_gt *gt;
 
@@ -405,6 +406,7 @@ void xe_memirq_handler(struct xe_memirq *memirq)
 		if (gt->tile != tile)
 			continue;
 
+		spin_lock_irqsave(&xe->irq.lock, flags);
 		for_each_hw_engine(hwe, gt, id) {
 			if (memirq_received(memirq, &memirq->source, hwe->irq_offset, "SRC")) {
 				map = IOSYS_MAP_INIT_OFFSET(&memirq->status,
@@ -412,6 +414,7 @@ void xe_memirq_handler(struct xe_memirq *memirq)
 				memirq_dispatch_engine(memirq, &map, hwe);
 			}
 		}
+		spin_unlock_irqrestore(&xe->irq.lock, flags);
 	}
 
 	/* GuC and media GuC (if present) must be checked separately */
