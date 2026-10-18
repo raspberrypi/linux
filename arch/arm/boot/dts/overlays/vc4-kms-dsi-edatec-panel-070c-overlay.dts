@@ -103,5 +103,13 @@
 		i2c4 = <&i2c_frag>, "target:0=",<&i2c_csi_dsi0>;
 		interrupt = <&gt911>,"interrupts:0",
 				    <&gt911>,"irq-gpios:4";
+		bridge_mode = <&reg_display>,"edatec,bridge-mode:0",
+			      <&timing>,"clock-frequency:0{1=50000000,2=41000000}",
+			      <&timing>,"hfront-porch:0{1=160,2=40}",
+			      <&timing>,"hsync-len:0{1=20,2=10}",
+			      <&timing>,"hback-porch:0{1=140,2=40}",
+			      <&timing>,"vfront-porch:0{1=12,2=4}",
+			      <&timing>,"vsync-len:0{1=3,2=2}",
+			      <&timing>,"vback-porch:0{1=20,2=4}";
 	};
 };
