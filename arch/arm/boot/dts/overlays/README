@@ -6200,6 +6200,12 @@ Load:   dtoverlay=vc4-kms-dsi-edatec-panel-070c,<param>=<val>
 Params: interrupt               GPIO pin for interrupt signal(default 16)
         i2c1                    Use i2c-1
         i2c4                    Use i2c-4 (specialized for CM5)
+        bridge_mode             Bridge mode sent to the panel's control MCU,
+                                with the panel timing that goes with it:
+                                1 (50MHz, 58.6Hz) or 2 (41MHz, 60.1Hz).
+                                Default 2. Use 1 if the backlight comes on
+                                but the panel shows no picture after a cold
+                                power-up.
 
 
 Name:   vc4-kms-dsi-edatec-panel-101c
