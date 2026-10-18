@@ -13,6 +13,7 @@
 #include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/regulator/driver.h>
 #include <linux/regulator/machine.h>
@@ -26,6 +27,13 @@
 #define REG_BACKLIGHT_EN	0x12
 
 #define CMD_FW_VERSION		0xE1
+
+/*
+ * REG_BRIDGE_INIT values. EDATEC's original panel driver sent 0x01 for
+ * Pi 4/CM4 based 7" panels and 0x02 for CM0 based ones.
+ */
+#define BRIDGE_MODE_V2		0x01
+#define BRIDGE_MODE_LITE	0x02
 
 enum gpio_signals {
 	PIN_LCD_BL_EN,
@@ -127,7 +135,14 @@ static int ed_i2c_probe(struct i2c_client *i2c)
 	struct backlight_device *bl;
 	struct ed_regulator *regulator;
 	struct regmap *regmap;
+	u32 bridge_mode = BRIDGE_MODE_LITE;
 	int ret;
+
+	device_property_read_u32(&i2c->dev, "edatec,bridge-mode", &bridge_mode);
+	if (bridge_mode != BRIDGE_MODE_V2 && bridge_mode != BRIDGE_MODE_LITE)
+		return dev_err_probe(&i2c->dev, -EINVAL,
+				     "Invalid edatec,bridge-mode %u (must be %u or %u)\n",
+				     bridge_mode, BRIDGE_MODE_V2, BRIDGE_MODE_LITE);
 
 	regulator = devm_kzalloc(&i2c->dev, sizeof(*regulator), GFP_KERNEL);
 	if (!regulator)
@@ -164,7 +179,7 @@ static int ed_i2c_probe(struct i2c_client *i2c)
 		return ret;
 	}
 
-	ret = regmap_write(regmap, REG_BRIDGE_INIT, 0x02);
+	ret = regmap_write(regmap, REG_BRIDGE_INIT, bridge_mode);
 	if (ret) {
 		dev_err(&i2c->dev, "Failed to initialise panel bridge: %d\n", ret);
 		return ret;
