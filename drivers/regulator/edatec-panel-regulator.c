@@ -47,6 +47,7 @@ enum gpio_signals {
 struct ed_regulator {
 	struct regmap	*regmap;
 	int bl_power_last;
+	bool bl_enabled;
 };
 
 static bool ed_readable_reg(struct device *dev, unsigned int reg)
@@ -64,6 +65,20 @@ static const struct regmap_config ed_regmap_config = {
 	.readable_reg = ed_readable_reg,
 };
 
+static int ed_set_backlight_enable(struct ed_regulator *regulator, bool enable)
+{
+	int ret;
+
+	if (enable == regulator->bl_enabled)
+		return 0;
+
+	ret = regmap_write(regulator->regmap, REG_BACKLIGHT_EN, enable);
+	if (!ret)
+		regulator->bl_enabled = enable;
+
+	return ret;
+}
+
 static int ed_update_status(struct backlight_device *bl)
 {
 	struct backlight_properties *props = &(bl->props);
@@ -73,14 +88,26 @@ static int ed_update_status(struct backlight_device *bl)
 	int bl_power = props->power;
 	int ret;
 
-	if (bl_power != regulator->bl_power_last)
+	if (bl_power != regulator->bl_power_last) {
 		ret = regmap_write(regmap, REG_PWR, bl_power);
-	else
-		ret = regmap_write(regmap, REG_PWM, brightness);
+		if (ret)
+			return ret;
+		regulator->bl_power_last = bl_power;
+	}
 
-	regulator->bl_power_last = bl_power;
+	/*
+	 * Neither REG_PWM 0 nor REG_PWR switches the backlight off: only
+	 * REG_BACKLIGHT_EN does. backlight_get_brightness() is 0 for
+	 * brightness 0 and for a blanked or powered-down backlight.
+	 */
+	if (!brightness)
+		return ed_set_backlight_enable(regulator, false);
 
-	return ret;
+	ret = ed_set_backlight_enable(regulator, true);
+	if (ret)
+		return ret;
+
+	return regmap_write(regmap, REG_PWM, brightness);
 }
 
 static const struct backlight_ops ed_bl = {
@@ -190,6 +217,7 @@ static int ed_i2c_probe(struct i2c_client *i2c)
 		dev_err(&i2c->dev, "Failed to enable backlight: %d\n", ret);
 		return ret;
 	}
+	regulator->bl_enabled = true;
 
 	msleep(100);
 
