@@ -708,7 +708,8 @@ try_later:
 
 	if (gc) {
 		gc = nft_trans_gc_catchall_sync(gc);
-		nft_trans_gc_queue_sync_done(gc);
+		if (gc)
+			nft_trans_gc_queue_sync_done(gc);
 		priv->last_gc = jiffies;
 	}
 }
