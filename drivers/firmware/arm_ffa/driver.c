@@ -1134,6 +1134,7 @@ struct notifier_cb_info {
 	ffa_notifier_cb cb;
 	void *cb_data;
 	enum notify_type type;
+	u16 notify_id;
 };
 
 static int
@@ -1205,7 +1206,7 @@ notifier_hash_node_get(u16 notify_id, enum notify_type type)
 	struct notifier_cb_info *node;
 
 	hash_for_each_possible(drv_info->notifier_hash, node, hnode, notify_id)
-		if (type == node->type)
+		if (node->notify_id == notify_id && type == node->type)
 			return node;
 
 	return NULL;
@@ -1288,6 +1289,7 @@ static int ffa_notify_request(struct ffa_device *dev, bool is_per_vcpu,
 
 	cb_info->type = type;
 	cb_info->cb_data = cb_data;
+	cb_info->notify_id = notify_id;
 	cb_info->cb = cb;
 
 	write_lock(&drv_info->notify_lock);
