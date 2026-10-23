@@ -400,7 +400,7 @@ static void blk_mq_exit_sched_shared_tags(struct request_queue *queue)
 	queue->sched_shared_tags = NULL;
 }
 
-/* called in queue's release handler, tagset has gone away */
+/* Clear scheduler tags and reset queue state. */
 static void blk_mq_sched_tags_teardown(struct request_queue *q, unsigned int flags)
 {
 	struct blk_mq_hw_ctx *hctx;
@@ -416,6 +416,9 @@ static void blk_mq_sched_tags_teardown(struct request_queue *q, unsigned int fla
 
 	if (blk_mq_is_shared_tags(flags))
 		blk_mq_exit_sched_shared_tags(q);
+
+	blk_queue_flag_clear(QUEUE_FLAG_SQ_SCHED, q);
+	q->nr_requests = q->tag_set->queue_depth;
 }
 
 static int blk_mq_init_sched_shared_tags(struct request_queue *queue)
