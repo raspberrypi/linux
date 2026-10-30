@@ -375,6 +375,14 @@ static int pinctrl_scmi_pinconf_set(struct pinctrl_dev *pctldev,
 			goto free_config;
 		}
 		p_config_value[i] = pinconf_to_config_argument(configs[i]);
+		if (param == PIN_CONFIG_BIAS_BUS_HOLD ||
+		    param == PIN_CONFIG_BIAS_DISABLE ||
+		    param == PIN_CONFIG_BIAS_HIGH_IMPEDANCE ||
+		    param == PIN_CONFIG_DRIVE_OPEN_DRAIN ||
+		    param == PIN_CONFIG_DRIVE_OPEN_SOURCE ||
+		    param == PIN_CONFIG_DRIVE_PUSH_PULL)
+			p_config_value[i] = 1;
+
 		if (param == PIN_CONFIG_DRIVE_STRENGTH)
 			p_config_value[i] *= MILLI;
 	}
@@ -420,6 +428,14 @@ static int pinctrl_scmi_pinconf_group_set(struct pinctrl_dev *pctldev,
 		}
 
 		p_config_value[i] = pinconf_to_config_argument(configs[i]);
+		if (param == PIN_CONFIG_BIAS_BUS_HOLD ||
+		    param == PIN_CONFIG_BIAS_DISABLE ||
+		    param == PIN_CONFIG_BIAS_HIGH_IMPEDANCE ||
+		    param == PIN_CONFIG_DRIVE_OPEN_DRAIN ||
+		    param == PIN_CONFIG_DRIVE_OPEN_SOURCE ||
+		    param == PIN_CONFIG_DRIVE_PUSH_PULL)
+			p_config_value[i] = 1;
+
 		if (param == PIN_CONFIG_DRIVE_STRENGTH)
 			p_config_value[i] *= MILLI;
 	}
