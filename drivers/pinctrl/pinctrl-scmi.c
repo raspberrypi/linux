@@ -15,6 +15,7 @@
 #include <linux/scmi_protocol.h>
 #include <linux/slab.h>
 #include <linux/types.h>
+#include <linux/units.h>
 
 #include <linux/pinctrl/machine.h>
 #include <linux/pinctrl/pinconf.h>
@@ -301,6 +302,8 @@ static int pinctrl_scmi_pinconf_get(struct pinctrl_dev *pctldev,
 	if (ret)
 		return ret;
 
+	if (config_type == PIN_CONFIG_DRIVE_STRENGTH)
+		config_value /= MILLI;
 	*config = pinconf_to_config_packed(config_type, config_value);
 
 	return 0;
@@ -368,6 +371,8 @@ static int pinctrl_scmi_pinconf_set(struct pinctrl_dev *pctldev,
 			goto free_config;
 		}
 		p_config_value[i] = pinconf_to_config_argument(configs[i]);
+		if (param == PIN_CONFIG_DRIVE_STRENGTH)
+			p_config_value[i] *= MILLI;
 	}
 
 	ret = pinctrl_ops->settings_conf(pmx->ph, pin, PIN_TYPE, num_configs,
@@ -411,6 +416,8 @@ static int pinctrl_scmi_pinconf_group_set(struct pinctrl_dev *pctldev,
 		}
 
 		p_config_value[i] = pinconf_to_config_argument(configs[i]);
+		if (param == PIN_CONFIG_DRIVE_STRENGTH)
+			p_config_value[i] *= MILLI;
 	}
 
 	ret = pinctrl_ops->settings_conf(pmx->ph, group, GROUP_TYPE,
@@ -453,6 +460,8 @@ static int pinctrl_scmi_pinconf_group_get(struct pinctrl_dev *pctldev,
 	if (ret)
 		return ret;
 
+	if (config_type == PIN_CONFIG_DRIVE_STRENGTH)
+		config_value /= MILLI;
 	*config = pinconf_to_config_packed(config_type, config_value);
 
 	return 0;
