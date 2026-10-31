@@ -2194,6 +2194,9 @@ struct xfrm_state *xfrm_state_migrate(struct xfrm_state *x,
 	if (xuo && xfrm_dev_state_add(net, xc, xuo, extack))
 		goto error;
 
+	/* Hold a reference for the caller before publishing the state. */
+	xfrm_state_hold(xc);
+
 	/* add state */
 	if (xfrm_addr_equal(&x->id.daddr, &m->new_daddr, m->new_family)) {
 		/* a care is needed when the destination address of the
@@ -2206,6 +2209,7 @@ struct xfrm_state *xfrm_state_migrate(struct xfrm_state *x,
 
 	return xc;
 error_add:
+	xfrm_state_put(xc);
 	if (xuo)
 		xfrm_dev_state_delete(xc);
 error:
