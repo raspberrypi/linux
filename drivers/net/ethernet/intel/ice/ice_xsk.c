@@ -807,8 +807,11 @@ ice_add_xsk_frag(struct ice_rx_ring *rx_ring, struct xdp_buff *first,
 {
 	struct skb_shared_info *sinfo = xdp_get_shared_info_from_buff(first);
 
-	if (!size)
+	if (!size) {
+		if (xdp != first)
+			xsk_buff_free(xdp);
 		return 0;
+	}
 
 	if (!xdp_buff_has_frags(first)) {
 		sinfo->nr_frags = 0;
@@ -818,6 +821,7 @@ ice_add_xsk_frag(struct ice_rx_ring *rx_ring, struct xdp_buff *first,
 
 	if (unlikely(sinfo->nr_frags == MAX_SKB_FRAGS)) {
 		xsk_buff_free(first);
+		xsk_buff_free(xdp);
 		return -ENOMEM;
 	}
 
@@ -893,16 +897,17 @@ int ice_clean_rx_irq_zc(struct ice_rx_ring *rx_ring,
 		xsk_buff_set_size(xdp, size);
 		xsk_buff_dma_sync_for_cpu(xdp);
 
-		if (!first) {
-			first = xdp;
-		} else if (ice_add_xsk_frag(rx_ring, first, xdp, size)) {
-			break;
-		}
-
 		if (++ntc == cnt)
 			ntc = 0;
 
-		if (ice_is_non_eop(rx_ring, rx_desc))
+		if (!first) {
+			first = xdp;
+		} else if (ice_add_xsk_frag(rx_ring, first, xdp, size)) {
+			first = NULL;
+			rx_ring->first_desc = ntc;
+		}
+
+		if (ice_is_non_eop(rx_ring, rx_desc) || unlikely(!first))
 			continue;
 
 		xdp_res = ice_run_xdp_zc(rx_ring, first, xdp_prog, xdp_ring,
