@@ -7040,7 +7040,6 @@ __bpf_kfunc_end_defs();
 BTF_KFUNCS_START(scx_kfunc_ids_any)
 BTF_ID_FLAGS(func, scx_bpf_kick_cpu)
 BTF_ID_FLAGS(func, scx_bpf_dsq_nr_queued)
-BTF_ID_FLAGS(func, scx_bpf_destroy_dsq)
 BTF_ID_FLAGS(func, bpf_iter_scx_dsq_new, KF_ITER_NEW | KF_RCU_PROTECTED)
 BTF_ID_FLAGS(func, bpf_iter_scx_dsq_next, KF_ITER_NEXT | KF_RET_NULL)
 BTF_ID_FLAGS(func, bpf_iter_scx_dsq_destroy, KF_ITER_DESTROY)
@@ -7080,9 +7079,13 @@ static const struct btf_kfunc_id_set scx_kfunc_set_any = {
  * and these kfuncs would acquire the already held rq lock again and deadlock
  * the CPU. They cannot be made safe for tracing programs, so keep them off
  * the tracing hook.
+ *
+ * scx_bpf_destroy_dsq() takes a user DSQ lock. A tracing program can run while
+ * that lock is already held and recursively acquire it.
  */
 BTF_KFUNCS_START(scx_kfunc_ids_no_tracing)
 BTF_ID_FLAGS(func, scx_bpf_cpuperf_set)
+BTF_ID_FLAGS(func, scx_bpf_destroy_dsq)
 BTF_KFUNCS_END(scx_kfunc_ids_no_tracing)
 
 static const struct btf_kfunc_id_set scx_kfunc_set_no_tracing = {
