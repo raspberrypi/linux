@@ -81,10 +81,10 @@ static int fbnic_stop(struct net_device *netdev)
 {
 	struct fbnic_net *fbn = netdev_priv(netdev);
 
-	phylink_suspend(fbn->phylink, fbnic_bmc_present(fbn->fbd));
-
 	fbnic_down(fbn);
+
 	fbnic_pcs_irq_disable(fbn->fbd);
+	phylink_suspend(fbn->phylink, fbnic_bmc_present(fbn->fbd));
 
 	fbnic_fw_xmit_ownership_msg(fbn->fbd, false);
 
