@@ -343,6 +343,7 @@ struct tcp_sock {
 		u32	seq;
 		u64	time;
 	} rcvq_space;
+	u32	rcv_collapse_credit; /* memory queued since last collapse */
 	__cacheline_group_end(tcp_sock_write_rx);
 	/* End of Hot Path */
 
