@@ -152,16 +152,15 @@ static void ipsec_rx_status_drop_destroy(struct mlx5e_ipsec *ipsec,
 	mlx5_destroy_flow_group(rx->status_drops.drop_all_group);
 }
 
-static void ipsec_rx_status_pass_destroy(struct mlx5e_ipsec *ipsec,
-					 struct mlx5e_ipsec_rx *rx)
+static void ipsec_rx_status_pass_dest_put(struct mlx5e_ipsec *ipsec,
+					  struct mlx5e_ipsec_rx *rx, u32 family)
 {
-	mlx5_del_flow_rules(rx->status.rule);
-
-	if (rx != ipsec->rx_esw)
-		return;
+	mlx5_ipsec_fs_roce_rx_destroy(ipsec->roce, family, ipsec->mdev);
 
 #ifdef CONFIG_MLX5_ESWITCH
-	mlx5_chains_put_table(esw_chains(ipsec->mdev->priv.eswitch), 0, 1, 0);
+	if (rx == ipsec->rx_esw)
+		mlx5_chains_put_table(esw_chains(ipsec->mdev->priv.eswitch),
+				      0, 1, 0);
 #endif
 }
 
@@ -438,7 +437,7 @@ err_rule:
 static void mlx5_ipsec_rx_status_destroy(struct mlx5e_ipsec *ipsec,
 					 struct mlx5e_ipsec_rx *rx)
 {
-	ipsec_rx_status_pass_destroy(ipsec, rx);
+	mlx5_del_flow_rules(rx->status.rule);
 	ipsec_rx_status_drop_destroy(ipsec, rx);
 }
 
@@ -614,7 +613,7 @@ static void rx_destroy(struct mlx5_core_dev *mdev, struct mlx5e_ipsec *ipsec,
 	mlx5_ipsec_rx_status_destroy(ipsec, rx);
 	mlx5_destroy_flow_table(rx->ft.status);
 
-	mlx5_ipsec_fs_roce_rx_destroy(ipsec->roce, family, mdev);
+	ipsec_rx_status_pass_dest_put(ipsec, rx, family);
 }
 
 static void ipsec_rx_create_attr_set(struct mlx5e_ipsec *ipsec,
@@ -768,7 +767,7 @@ err_fs_ft:
 err_add:
 	mlx5_destroy_flow_table(rx->ft.status);
 err_fs_ft_status:
-	mlx5_ipsec_fs_roce_rx_destroy(ipsec->roce, family, mdev);
+	ipsec_rx_status_pass_dest_put(ipsec, rx, family);
 	return err;
 }
 
