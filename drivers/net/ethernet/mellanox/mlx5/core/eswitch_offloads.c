@@ -3941,23 +3941,29 @@ int mlx5_devlink_eswitch_inline_mode_get(struct devlink *devlink, u8 *mode)
 	return esw_inline_mode_to_devlink(esw->offloads.inline_mode, mode);
 }
 
-bool mlx5_eswitch_block_encap(struct mlx5_core_dev *dev)
+/* Return 1 if allowed, 0 if disallowed by the configuration, or -EBUSY
+ * if an eswitch operation is in progress.
+ */
+int mlx5_eswitch_block_encap(struct mlx5_core_dev *dev)
 {
 	struct mlx5_eswitch *esw = dev->priv.eswitch;
+	int ret;
 
 	if (!mlx5_esw_allowed(esw))
-		return true;
+		return 1;
 
-	down_write(&esw->mode_lock);
-	if (esw->mode != MLX5_ESWITCH_LEGACY &&
-	    esw->offloads.encap != DEVLINK_ESWITCH_ENCAP_MODE_NONE) {
-		up_write(&esw->mode_lock);
-		return false;
+	ret = mlx5_esw_lock(esw);
+	if (ret)
+		return ret;
+
+	if (esw->mode == MLX5_ESWITCH_LEGACY ||
+	    esw->offloads.encap == DEVLINK_ESWITCH_ENCAP_MODE_NONE) {
+		ret = 1;
+		esw->offloads.num_block_encap++;
 	}
+	mlx5_esw_unlock(esw);
 
-	esw->offloads.num_block_encap++;
-	up_write(&esw->mode_lock);
-	return true;
+	return ret;
 }
 
 void mlx5_eswitch_unblock_encap(struct mlx5_core_dev *dev)
