@@ -815,10 +815,14 @@ static int nfs_vmtruncate(struct inode * inode, loff_t offset)
 		nfs_ooo_clear(NFS_I(inode));
 	}
 	NFS_I(inode)->cache_validity &= ~NFS_INO_INVALID_SIZE;
+	/*
+	 * Stamp in the same i_lock section that checked the delegation and
+	 * raised ctime, before a delegation return can start.
+	 */
+	nfs_update_delegated_mtime_locked(inode);
 
 	spin_unlock(&inode->i_lock);
 	truncate_pagecache(inode, offset);
-	nfs_update_delegated_mtime_locked(inode);
 	spin_lock(&inode->i_lock);
 out:
 	return err;
@@ -842,8 +846,16 @@ void nfs_setattr_update_inode(struct inode *inode, struct iattr *attr,
 	spin_lock(&inode->i_lock);
 	NFS_I(inode)->attr_gencount = fattr->gencount;
 	if ((attr->ia_valid & ATTR_SIZE) != 0) {
-		if (!nfs_have_delegated_mtime(inode))
+		if (!nfs_have_delegated_mtime(inode)) {
 			nfs_set_cache_invalid(inode, NFS_INO_INVALID_MTIME);
+		} else {
+			struct timespec64 ctime = inode_get_ctime(inode);
+
+			/* Raise ctime so the delegated stamp follows the server's. */
+			if ((fattr->valid & NFS_ATTR_FATTR_CTIME) &&
+			    timespec64_compare(&fattr->ctime, &ctime) > 0)
+				inode_set_ctime_to_ts(inode, fattr->ctime);
+		}
 		nfs_set_cache_invalid(inode, NFS_INO_INVALID_BLOCKS);
 		nfs_inc_stats(inode, NFSIOS_SETATTRTRUNC);
 		nfs_vmtruncate(inode, attr->ia_size);
