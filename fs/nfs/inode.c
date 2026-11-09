@@ -635,25 +635,27 @@ nfs_fattr_fixup_delegated(struct inode *inode, struct nfs_fattr *fattr)
 	}
 }
 
+/*
+ * With delegated timestamps, the client's coarse clock can trail the
+ * server's fine-grained ctime cached from an OPEN or SETATTR reply. The
+ * server won't move ctime backward when the times are returned, so a
+ * new stamp must land after the cached ctime.
+ */
 static void nfs_set_timestamps_to_ts(struct inode *inode, struct iattr *attr)
 {
 	unsigned int cache_flags = 0;
 
 	if (attr->ia_valid & ATTR_MTIME_SET) {
 		struct timespec64 ctime = inode_get_ctime(inode);
-		struct timespec64 mtime = inode_get_mtime(inode);
-		struct timespec64 now;
-		int updated = 0;
+		struct timespec64 now = current_time(inode);
 
-		now = inode_set_ctime_current(inode);
-		if (!timespec64_equal(&now, &ctime))
-			updated |= S_CTIME;
-
+		if (timespec64_compare(&now, &ctime) <= 0) {
+			now = ctime;
+			timespec64_add_ns(&now, 1);
+		}
+		inode_set_ctime_to_ts(inode, now);
 		inode_set_mtime_to_ts(inode, attr->ia_mtime);
-		if (!timespec64_equal(&now, &mtime))
-			updated |= S_MTIME;
-
-		inode_maybe_inc_iversion(inode, updated);
+		inode_maybe_inc_iversion(inode, true);
 		cache_flags |= NFS_INO_INVALID_CTIME | NFS_INO_INVALID_MTIME;
 	}
 	if (attr->ia_valid & ATTR_ATIME) {
@@ -665,18 +667,24 @@ static void nfs_set_timestamps_to_ts(struct inode *inode, struct iattr *attr)
 
 static void nfs_update_timestamps(struct inode *inode, unsigned int ia_valid)
 {
-	enum file_time_flags time_flags = 0;
 	unsigned int cache_flags = 0;
 
 	if (ia_valid & ATTR_MTIME) {
-		time_flags |= S_MTIME | S_CTIME;
+		struct timespec64 ctime = inode_get_ctime(inode);
+		struct timespec64 now = current_time(inode);
+
+		if (timespec64_compare(&now, &ctime) <= 0) {
+			now = ctime;
+			timespec64_add_ns(&now, 1);
+		}
+		inode_set_ctime_to_ts(inode, now);
+		inode_set_mtime_to_ts(inode, now);
 		cache_flags |= NFS_INO_INVALID_CTIME | NFS_INO_INVALID_MTIME;
 	}
 	if (ia_valid & ATTR_ATIME) {
-		time_flags |= S_ATIME;
+		inode_update_timestamps(inode, S_ATIME);
 		cache_flags |= NFS_INO_INVALID_ATIME;
 	}
-	inode_update_timestamps(inode, time_flags);
 	NFS_I(inode)->cache_validity &= ~cache_flags;
 }
 
