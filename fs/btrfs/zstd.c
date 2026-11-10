@@ -322,6 +322,7 @@ again:
 void zstd_put_workspace(struct list_head *ws)
 {
 	struct workspace *workspace = list_to_workspace(ws);
+	bool wakeup;
 
 	spin_lock_bh(&wsm.lock);
 
@@ -344,9 +345,14 @@ void zstd_put_workspace(struct list_head *ws)
 	list_add(&workspace->list, &wsm.idle_ws[workspace->level - 1]);
 	workspace->req_level = 0;
 
+	/*
+	 * Check if we should wakeup before releasing the lock because after
+	 * that the reclaim function can run and free the workspace.
+	 */
+	wakeup = (workspace->level == ZSTD_BTRFS_MAX_LEVEL);
 	spin_unlock_bh(&wsm.lock);
 
-	if (workspace->level == ZSTD_BTRFS_MAX_LEVEL)
+	if (wakeup)
 		cond_wake_up(&wsm.wait);
 }
 
