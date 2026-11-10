@@ -1265,11 +1265,13 @@ enum scx_dsq_iter_flags {
 	/* iterate in the reverse dispatch order */
 	SCX_DSQ_ITER_REV		= 1U << 16,
 
+	__SCX_DSQ_ITER_DRAINED		= 1U << 28,
 	__SCX_DSQ_ITER_HAS_SLICE	= 1U << 30,
 	__SCX_DSQ_ITER_HAS_VTIME	= 1U << 31,
 
 	__SCX_DSQ_ITER_USER_FLAGS	= SCX_DSQ_ITER_REV,
 	__SCX_DSQ_ITER_ALL_FLAGS	= __SCX_DSQ_ITER_USER_FLAGS |
+					  __SCX_DSQ_ITER_DRAINED |
 					  __SCX_DSQ_ITER_HAS_SLICE |
 					  __SCX_DSQ_ITER_HAS_VTIME,
 };
@@ -6990,7 +6992,7 @@ __bpf_kfunc struct task_struct *bpf_iter_scx_dsq_next(struct bpf_iter_scx_dsq *i
 	struct task_struct *p;
 	unsigned long flags;
 
-	if (!kit->dsq)
+	if (!kit->dsq || (kit->cursor.flags & __SCX_DSQ_ITER_DRAINED))
 		return NULL;
 
 	raw_spin_lock_irqsave(&kit->dsq->lock, flags);
@@ -7016,6 +7018,12 @@ __bpf_kfunc struct task_struct *bpf_iter_scx_dsq_next(struct bpf_iter_scx_dsq *i
 			list_move(&kit->cursor.node, &p->scx.dsq_list.node);
 	} else {
 		list_del_init(&kit->cursor.node);
+		/*
+		 * An unlinked cursor starts from the DSQ head. The verifier
+		 * relies on an iterator which returned NULL to keep returning
+		 * NULL (see process_iter_next_call()), so remember this state.
+		 */
+		kit->cursor.flags |= __SCX_DSQ_ITER_DRAINED;
 	}
 
 	raw_spin_unlock_irqrestore(&kit->dsq->lock, flags);
