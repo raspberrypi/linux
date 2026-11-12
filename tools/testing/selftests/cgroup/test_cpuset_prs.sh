@@ -111,6 +111,7 @@ cleanup()
 {
 	online_cpus
 	cd $CGROUP2
+	echo 0 > cgroup.procs
 	rmdir A1/A2/A3 A1/A2 A1 B1 test/A1 test/B1 test > /dev/null 2>&1
 	rmdir rtest/p1/c11 rtest/p1/c12 rtest/p2/c21 \
 	      rtest/p2/c22 rtest/p1 rtest/p2 rtest > /dev/null 2>&1
@@ -515,6 +516,11 @@ REMOTE_TEST_MATRIX=(
 	      .      .   X1-2:P2  X4-5:P1  .     X1-7:P2 p1:3|c11:1-2|c12:4:c22:5-6 \
 							 p1:P0|p2:P1|c11:P2|c12:P1|c22:P2 \
 							 1-2,4-6|1-2,5-6"
+	# Expanding a remote partition should check top cpuset, not its member
+	# parent, for the no CPU left for tasks error.
+	" CX2-3:S+:T .  C2-3:X2:P1 .       .       .  \
+	      .      .     X2-3    .       .       .     p1:1,4-7|c11:2-3 \
+							 p1:P0|c11:P1"
 )
 
 #
@@ -1085,6 +1091,7 @@ run_remote_state_test()
 		check_test_results $I "$ECPUS" "$STATES" "$ICPUS"
 		((I++))
 	done
+	reset_cgroup_states
 	cd ..
 	rmdir rtest
 	echo "All $I tests of $TEST PASSED."
