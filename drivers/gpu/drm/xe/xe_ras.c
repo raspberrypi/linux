@@ -386,7 +386,7 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
 	int ret;
 
 	if (!xe->info.has_sysctrl)
-		return XE_RAS_RECOVERY_ACTION_RESET;
+		return XE_RAS_RECOVERY_ACTION_RECOVERED;
 
 	/* Default action */
 	final_action = XE_RAS_RECOVERY_ACTION_RECOVERED;
