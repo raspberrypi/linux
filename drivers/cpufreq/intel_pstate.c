@@ -1530,6 +1530,12 @@ static ssize_t store_no_turbo(struct kobject *a, struct kobj_attribute *b,
 		return -EINVAL;
 
 	mutex_lock(&intel_pstate_driver_lock);
+	/*
+	 * intel_pstate_update_limits_for_all() skips offline CPUs, and a CPU
+	 * coming online reads global.no_turbo in intel_pstate_cpu_online().
+	 * Keep CPUs from coming online until every online CPU has the new limit.
+	 */
+	cpus_read_lock();
 
 	if (!intel_pstate_driver) {
 		count = -EAGAIN;
@@ -1571,6 +1577,7 @@ static ssize_t store_no_turbo(struct kobject *a, struct kobj_attribute *b,
 	arch_set_max_freq_ratio(no_turbo);
 
 unlock_driver:
+	cpus_read_unlock();
 	mutex_unlock(&intel_pstate_driver_lock);
 
 	return count;
@@ -2952,6 +2959,8 @@ static int intel_pstate_cpu_online(struct cpufreq_policy *policy)
 {
 	struct cpudata *cpu = all_cpu_data[policy->cpu];
 
+	lockdep_assert_held_write(&policy->rwsem);
+
 	pr_debug("CPU %d going online\n", cpu->cpu);
 
 	intel_pstate_init_acpi_perf_limits(policy);
@@ -2965,7 +2974,12 @@ static int intel_pstate_cpu_online(struct cpufreq_policy *policy)
 		cpu->suspended = false;
 
 		hybrid_update_capacity(cpu);
+
+		/* HWP capabilities may have changed while the CPU was offline. */
+		intel_pstate_get_hwp_cap(cpu);
 	}
+
+	policy->cpuinfo.max_freq = intel_pstate_get_max_freq(cpu);
 
 	return 0;
 }
