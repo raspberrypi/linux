@@ -927,7 +927,8 @@ static struct sk_buff *xsk_build_skb(struct xdp_sock *xs,
 				csum_offset = READ_ONCE(meta->request.csum_offset);
 
 				if (unlikely(csum_start + csum_offset +
-					     sizeof(__sum16) > len)) {
+					     sizeof(__sum16) > len ||
+					     hr + csum_start >= U16_MAX)) {
 					err = -EINVAL;
 					goto free_err;
 				}
