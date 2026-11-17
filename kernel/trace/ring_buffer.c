@@ -6031,6 +6031,7 @@ __rb_get_reader_page(struct ring_buffer_per_cpu *cpu_buffer)
 
 	cpu_buffer->cnt++;
 	local_inc(&cpu_buffer->pages_read);
+	cpu_buffer->cnt++;
 
 	/* Finally update the reader page to the new head */
 	cpu_buffer->reader_page = reader;
