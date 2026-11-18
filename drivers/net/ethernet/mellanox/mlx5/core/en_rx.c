@@ -2368,6 +2368,16 @@ static void mlx5e_handle_rx_cqe_mpwrq_shampo(struct mlx5e_rq *rq, struct mlx5_cq
 		flush = true;
 	}
 
+	if (IS_ENABLED(CONFIG_MLX5_EN_TLS) && *skb) {
+		u8 tls_offload = get_cqe_tls_offload(cqe);
+		bool decrypted = tls_offload == CQE_TLS_OFFLOAD_DECRYPTED;
+
+		/* The first CQE sets skb->decrypted and handles resync and TLS errors. */
+		if (unlikely(tls_offload > CQE_TLS_OFFLOAD_DECRYPTED) ||
+		    decrypted != skb_is_decrypted(*skb))
+			match = false;
+	}
+
 	if (*skb &&
 	    !(match && mlx5e_hw_gro_skb_has_enough_space(*skb, data_bcnt,
 							 page_size))) {
