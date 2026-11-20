@@ -240,6 +240,8 @@ int cfg802154_switch_netns(struct cfg802154_registered_device *rdev,
 		list_for_each_entry_continue_reverse(wpan_dev,
 						     &rdev->wpan_dev_list,
 						     list) {
+			int err;
+
 			if (!wpan_dev->netdev)
 				continue;
 			wpan_dev->netdev->netns_immutable = false;
