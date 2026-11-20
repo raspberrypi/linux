@@ -761,7 +761,11 @@ int xe_device_probe(struct xe_device *xe)
 	for_each_gt(gt, xe, id)
 		xe_gt_sanitize_freq(gt);
 
-	return devm_add_action_or_reset(xe->drm.dev, xe_device_sanitize, xe);
+	err = devm_add_action_or_reset(xe->drm.dev, xe_device_sanitize, xe);
+	if (err)
+		xe_hwmon_unregister(xe);
+
+	return err;
 
 err_fini_display:
 	xe_display_driver_remove(xe);
@@ -796,6 +800,7 @@ void xe_device_remove(struct xe_device *xe)
 	struct xe_gt *gt;
 	u8 id;
 
+	xe_hwmon_unregister(xe);
 	xe_oa_unregister(xe);
 
 	xe_device_remove_display(xe);
