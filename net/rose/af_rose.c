@@ -872,6 +872,26 @@ out_release:
 	return err;
 }
 
+/*
+ * A listener queues its pending connections on sk_receive_queue, at the
+ * head, each skb owned by the new socket; data for this socket is owned by
+ * it. A socket that stopped listening, through connect() or its device
+ * going down, may still hold pending connections there.
+ */
+static bool rose_pending_connection(struct sock *sk)
+{
+	struct sk_buff *skb;
+	unsigned long flags;
+	bool pending;
+
+	spin_lock_irqsave(&sk->sk_receive_queue.lock, flags);
+	skb = skb_peek(&sk->sk_receive_queue);
+	pending = skb && skb->sk != sk;
+	spin_unlock_irqrestore(&sk->sk_receive_queue.lock, flags);
+
+	return pending;
+}
+
 static int rose_connect(struct socket *sock, struct sockaddr *uaddr, int addr_len, int flags)
 {
 	struct sock *sk = sock->sk;
@@ -919,6 +939,15 @@ static int rose_connect(struct socket *sock, struct sockaddr *uaddr, int addr_le
 
 	if (sk->sk_state == TCP_SYN_SENT) {
 		err = -EALREADY;
+		goto out_release;
+	}
+
+	/*
+	 * Not on a listener, nor while connections it took are still queued:
+	 * recvmsg() would then hand one of them to the caller as data.
+	 */
+	if (sk->sk_state == TCP_LISTEN || rose_pending_connection(sk)) {
+		err = -EINVAL;
 		goto out_release;
 	}
 
@@ -1445,7 +1474,18 @@ static int rose_recvmsg(struct socket *sock, struct msghdr *msg, size_t size,
 	 * This works for seqpacket too. The receiver has ordered the queue for
 	 * us! We do one quick check first though
 	 */
-	if (sk->sk_state != TCP_ESTABLISHED)
+	/*
+	 * Data that arrived before the call was cleared can still be read:
+	 * the peer often sends its last message just before CLEAR REQUEST.
+	 * A listening socket queues its pending connections there: never
+	 * read those. Keep the TCP_LISTEN test: without lock_sock() a
+	 * listener whose queue is empty here could sleep below and take the
+	 * next Call Request.
+	 */
+	if (sk->sk_state != TCP_ESTABLISHED &&
+	    (sk->sk_state == TCP_LISTEN ||
+	     skb_queue_empty(&sk->sk_receive_queue) ||
+	     rose_pending_connection(sk)))
 		return -ENOTCONN;
 
 	/* Now we can treat all alike */
