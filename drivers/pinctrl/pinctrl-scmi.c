@@ -302,6 +302,10 @@ static int pinctrl_scmi_pinconf_get(struct pinctrl_dev *pctldev,
 	if (ret)
 		return ret;
 
+	if (!config_value && type >= SCMI_PIN_BIAS_BUS_HOLD &&
+	    type <= SCMI_PIN_DRIVE_PUSH_PULL)
+		return -EINVAL;
+
 	if (config_type == PIN_CONFIG_DRIVE_STRENGTH)
 		config_value /= MILLI;
 	*config = pinconf_to_config_packed(config_type, config_value);
@@ -459,6 +463,10 @@ static int pinctrl_scmi_pinconf_group_get(struct pinctrl_dev *pctldev,
 		return -ENOTSUPP;
 	if (ret)
 		return ret;
+
+	if (!config_value && type >= SCMI_PIN_BIAS_BUS_HOLD &&
+	    type <= SCMI_PIN_DRIVE_PUSH_PULL)
+		return -EINVAL;
 
 	if (config_type == PIN_CONFIG_DRIVE_STRENGTH)
 		config_value /= MILLI;
