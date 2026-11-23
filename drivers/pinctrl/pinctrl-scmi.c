@@ -12,6 +12,7 @@
 #include <linux/module.h>
 #include <linux/mod_devicetable.h>
 #include <linux/of.h>
+#include <linux/overflow.h>
 #include <linux/scmi_protocol.h>
 #include <linux/slab.h>
 #include <linux/types.h>
@@ -306,8 +307,12 @@ static int pinctrl_scmi_pinconf_get(struct pinctrl_dev *pctldev,
 	    type <= SCMI_PIN_DRIVE_PUSH_PULL)
 		return -EINVAL;
 
-	if (config_type == PIN_CONFIG_DRIVE_STRENGTH)
+	if (config_type == PIN_CONFIG_DRIVE_STRENGTH) {
+		if (config_value % MILLI)
+			return -EINVAL;
 		config_value /= MILLI;
+	}
+
 	*config = pinconf_to_config_packed(config_type, config_value);
 
 	return 0;
@@ -383,8 +388,11 @@ static int pinctrl_scmi_pinconf_set(struct pinctrl_dev *pctldev,
 		    param == PIN_CONFIG_DRIVE_PUSH_PULL)
 			p_config_value[i] = 1;
 
-		if (param == PIN_CONFIG_DRIVE_STRENGTH)
-			p_config_value[i] *= MILLI;
+		if (param == PIN_CONFIG_DRIVE_STRENGTH &&
+		    check_mul_overflow(p_config_value[i], MILLI, &p_config_value[i])) {
+			ret = -EINVAL;
+			goto free_config;
+		}
 	}
 
 	ret = pinctrl_ops->settings_conf(pmx->ph, pin, PIN_TYPE, num_configs,
@@ -436,8 +444,11 @@ static int pinctrl_scmi_pinconf_group_set(struct pinctrl_dev *pctldev,
 		    param == PIN_CONFIG_DRIVE_PUSH_PULL)
 			p_config_value[i] = 1;
 
-		if (param == PIN_CONFIG_DRIVE_STRENGTH)
-			p_config_value[i] *= MILLI;
+		if (param == PIN_CONFIG_DRIVE_STRENGTH &&
+		    check_mul_overflow(p_config_value[i], MILLI, &p_config_value[i])) {
+			ret = -EINVAL;
+			goto free_config;
+		}
 	}
 
 	ret = pinctrl_ops->settings_conf(pmx->ph, group, GROUP_TYPE,
@@ -484,8 +495,12 @@ static int pinctrl_scmi_pinconf_group_get(struct pinctrl_dev *pctldev,
 	    type <= SCMI_PIN_DRIVE_PUSH_PULL)
 		return -EINVAL;
 
-	if (config_type == PIN_CONFIG_DRIVE_STRENGTH)
+	if (config_type == PIN_CONFIG_DRIVE_STRENGTH) {
+		if (config_value % MILLI)
+			return -EINVAL;
 		config_value /= MILLI;
+	}
+
 	*config = pinconf_to_config_packed(config_type, config_value);
 
 	return 0;
