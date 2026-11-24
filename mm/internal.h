@@ -1687,4 +1687,7 @@ static inline bool can_spin_trylock(void)
 	return true;
 }
 
+/* mmap_lock.c */
+void mmdrop_async(struct mm_struct *mm);
+
 #endif	/* __MM_INTERNAL_H */
