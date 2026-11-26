@@ -1869,6 +1869,7 @@ enum cifs_writable_file_flags {
 	FIND_WR_WITH_DELETE		= (1U << 1),
 	FIND_WR_NO_PENDING_DELETE	= (1U << 2),
 	FIND_WR_NO_DIRECT		= (1U << 3),
+	FIND_WR_NO_REOPEN		= (1U << 4),
 };
 
 #define   MID_FREE 0
