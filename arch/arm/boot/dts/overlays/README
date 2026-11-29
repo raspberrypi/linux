@@ -2606,10 +2606,10 @@ Load:   dtoverlay=i2c-sensor,<param>=<val>
 Params: addr                    Set the address for the AD799X, ADS7828,
                                 ADS7830, ADT7410, AS73211, AS7331, BH1750,
                                 BME280, BME680, BMP280, BMP380, BMP58x, CCS811,
-                                DS1621, HDC100X, HDC3020, JC42, LM75, MCP980x,
-                                MPU6050, MPU9250, MS5637, MS5803, MS5805,
-                                MS5837, MS8607, SHT3x, STS3X, TMP102 or
-                                VEML6030.
+                                DS1621, HDC100X, HDC3020, ISM330DHCX, JC42,
+                                LM75, MCP980x, MPU6050, MPU9250, MS5637,
+                                MS5803, MS5805, MS5837, MS8607, SHT3x, STS3X,
+                                TMP102 or VEML6030.
 
         i2c-bus                 Supports all the standard I2C bus selection
                                 parameters - see "dtoverlay -h i2c-bus"
@@ -2721,6 +2721,9 @@ Params: addr                    Set the address for the AD799X, ADS7828,
         int_pin                 Set the GPIO to use for interrupts (as73211,
                                 as7331, hdc3020, hts221, max30102, mpu6050,
                                 mpu9250, veml6030, veml6035 only)
+
+        ism330dhcx              Select the STMicroelectronics ISM330DHCX IMU
+                                Valid addresses 0x6a-0x6b, default 0x6b
 
         jc42                    Select any of the many JEDEC JC42.4-compliant
                                 temperature sensors, including:
