@@ -381,6 +381,12 @@ static int rtl9300_i2c_probe(struct platform_device *pdev)
 	if (!i2c)
 		return -ENOMEM;
 
+	/*
+	 * No channel is configured yet. Adapter registration probes the client
+	 * drivers, and their first transfers must configure the controller.
+	 */
+	i2c->sda_num = 0xff;
+
 	i2c->regmap = syscon_node_to_regmap(dev->parent->of_node);
 	if (IS_ERR(i2c->regmap))
 		return PTR_ERR(i2c->regmap);
@@ -457,7 +463,6 @@ static int rtl9300_i2c_probe(struct platform_device *pdev)
 		if (ret)
 			return ret;
 	}
-	i2c->sda_num = 0xff;
 
 	/* only use standard read format */
 	ret = regmap_field_write(i2c->fields[F_RD_MODE], 0);
