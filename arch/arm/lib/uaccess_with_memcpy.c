@@ -215,13 +215,22 @@ __copy_from_user_memcpy(void *to, const void __user *from, unsigned long n)
 		pte_t *pte;
 		spinlock_t *ptl;
 		int tocopy;
+		bool retried = false;
 
 		while (!pin_page_for_read(from, &pte, &ptl)) {
 			char temp;
 			if (!atomic)
 				mmap_read_unlock(current->mm);
+			if (retried) {
+				/* See __copy_to_user_memcpy(). */
+				ua_flags = uaccess_save_and_enable();
+				n = __copy_from_user_std(to, from, n);
+				uaccess_restore(ua_flags);
+				goto out;
+			}
 			if (__get_user(temp, (char __user *)from))
 				goto out;
+			retried = true;
 			if (!atomic)
 				mmap_read_lock(current->mm);
 		}
