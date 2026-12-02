@@ -915,7 +915,7 @@
 			#size-cells = <0>;
 			status = "okay";
 
-			ism330dhcx: imu@6b {
+			ism330dhcx: ism330dhcx@6b {
 				compatible = "st,ism330dhcx";
 				reg = <0x6b>;
 				status = "okay";
