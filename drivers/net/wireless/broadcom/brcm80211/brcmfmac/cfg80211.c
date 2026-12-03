@@ -8612,7 +8612,7 @@ static void brcmf_cfg80211_reg_notifier(struct wiphy *wiphy,
 		if ((isupper(ccreq.country_abbrev[0]) &&
 		     isupper(ccreq.country_abbrev[1])) ||
 		    !saved_ccode[0])
-			return;
+			goto reapply_channel_list;
 		alpha2 = saved_ccode;
 		pr_debug("brcmfmac: substituting saved ccode %c%c\n",
 			 alpha2[0], alpha2[1]);
@@ -8630,6 +8630,10 @@ static void brcmf_cfg80211_reg_notifier(struct wiphy *wiphy,
 		  alpha2[0], alpha2[1]);
 
 	err = brcmf_translate_country_code(ifp->drvr, alpha2, &ccreq);
+	if (err == -EAGAIN) {
+		/* Same country */
+		goto reapply_channel_list;
+	}
 	if (err)
 		return;
 
@@ -8638,6 +8642,12 @@ static void brcmf_cfg80211_reg_notifier(struct wiphy *wiphy,
 		bphy_err(drvr, "Firmware rejected country setting\n");
 		return;
 	}
+
+reapply_channel_list:
+	/* cfg80211 has just rebuilt the channel flags from its regulatory rules
+	 * (country IE on connect, restore after disconnect), re-enabling channels
+	 * the firmware does not support. Apply the firmware's channel list again.
+	 */
 	brcmf_setup_wiphybands(cfg);
 }
 
