@@ -181,9 +181,10 @@ vc4_prime_import_sg_table(struct drm_device *dev,
 			  struct dma_buf_attachment *attach,
 			  struct sg_table *sgt)
 {
-	phys_addr_t phys = dma_to_phys(dev->dev, sg_dma_address(sgt->sgl));
+	struct device *dma_dev = drm_dev_dma_dev(dev);
+	phys_addr_t phys = dma_to_phys(dma_dev, sg_dma_address(sgt->sgl));
 
-	if (swiotlb_find_pool(dev->dev, phys))
+	if (swiotlb_find_pool(dma_dev, phys))
 		return ERR_PTR(-EINVAL);
 
 	return drm_gem_dma_prime_import_sg_table(dev, attach, sgt);
