@@ -920,6 +920,8 @@ Params: cam0-arducam-64mp       Select Arducam64MP for camera on port 0
         cam0-imx477             Select IMX477 for camera on port 0
         cam0-imx519             Select IMX519 for camera on port 0
         cam0-imx708             Select IMX708 for camera on port 0
+        cam0-mira016            Select Mira016 for camera on port 0
+        cam0-mira220            Select Mira220 for camera on port 0
         cam0-ov2311             Select OV2311 for camera on port 0
         cam0-ov5647             Select OV5647 for camera on port 0
         cam0-ov64a40            Select OV64A40 for camera on port 0
@@ -933,6 +935,8 @@ Params: cam0-arducam-64mp       Select Arducam64MP for camera on port 0
         cam1-imx477             Select IMX477 for camera on port 1
         cam1-imx519             Select IMX519 for camera on port 1
         cam1-imx708             Select IMX708 for camera on port 1
+        cam1-mira016            Select Mira016 for camera on port 1
+        cam1-mira220            Select Mira220 for camera on port 1
         cam1-ov2311             Select OV2311 for camera on port 1
         cam1-ov5647             Select OV5647 for camera on port 1
         cam1-ov64a40            Select OV64A40 for camera on port 1
@@ -960,6 +964,8 @@ Params: cam0-arducam-64mp       Select Arducam64MP for camera on port 0
         cam0-imx477             Select IMX477 for camera on port 0
         cam0-imx519             Select IMX519 for camera on port 0
         cam0-imx708             Select IMX708 for camera on port 0
+        cam0-mira016            Select Mira016 for camera on port 0
+        cam0-mira220            Select Mira220 for camera on port 0
         cam0-ov2311             Select OV2311 for camera on port 0
         cam0-ov5647             Select OV5647 for camera on port 0
         cam0-ov64a40            Select OV64A40 for camera on port 0
@@ -973,6 +979,8 @@ Params: cam0-arducam-64mp       Select Arducam64MP for camera on port 0
         cam1-imx477             Select IMX477 for camera on port 1
         cam1-imx519             Select IMX519 for camera on port 1
         cam1-imx708             Select IMX708 for camera on port 1
+        cam1-mira016            Select Mira016 for camera on port 1
+        cam1-mira220            Select Mira220 for camera on port 1
         cam1-ov2311             Select OV2311 for camera on port 1
         cam1-ov5647             Select OV5647 for camera on port 1
         cam1-ov64a40            Select OV64A40 for camera on port 1
@@ -986,6 +994,8 @@ Params: cam0-arducam-64mp       Select Arducam64MP for camera on port 0
         cam2-imx477             Select IMX477 for camera on port 2
         cam2-imx519             Select IMX519 for camera on port 2
         cam2-imx708             Select IMX708 for camera on port 2
+        cam2-mira016            Select Mira016 for camera on port 2
+        cam2-mira220            Select Mira220 for camera on port 2
         cam2-ov2311             Select OV2311 for camera on port 2
         cam2-ov5647             Select OV5647 for camera on port 2
         cam2-ov64a40            Select OV64A40 for camera on port 2
@@ -999,6 +1009,8 @@ Params: cam0-arducam-64mp       Select Arducam64MP for camera on port 0
         cam3-imx477             Select IMX477 for camera on port 3
         cam3-imx519             Select IMX519 for camera on port 3
         cam3-imx708             Select IMX708 for camera on port 3
+        cam3-mira016            Select Mira016 for camera on port 3
+        cam3-mira220            Select Mira220 for camera on port 3
         cam3-ov2311             Select OV2311 for camera on port 3
         cam3-ov5647             Select OV5647 for camera on port 3
         cam3-ov64a40            Select OV64A40 for camera on port 3
@@ -2612,10 +2624,10 @@ Load:   dtoverlay=i2c-sensor,<param>=<val>
 Params: addr                    Set the address for the AD799X, ADS7828,
                                 ADS7830, ADT7410, AS73211, AS7331, BH1750,
                                 BME280, BME680, BMP280, BMP380, BMP58x, CCS811,
-                                DS1621, HDC100X, HDC3020, JC42, LM75, MCP980x,
-                                MPU6050, MPU9250, MS5637, MS5803, MS5805,
-                                MS5837, MS8607, SHT3x, STS3X, TMP102 or
-                                VEML6030.
+                                DS1621, HDC100X, HDC3020, ISM330DHCX, JC42,
+                                LM75, MCP980x, MPU6050, MPU9250, MS5637,
+                                MS5803, MS5805, MS5837, MS8607, SHT3x, STS3X,
+                                TMP102 or VEML6030.
 
         i2c-bus                 Supports all the standard I2C bus selection
                                 parameters - see "dtoverlay -h i2c-bus"
@@ -2727,6 +2739,9 @@ Params: addr                    Set the address for the AD799X, ADS7828,
         int_pin                 Set the GPIO to use for interrupts (as73211,
                                 as7331, hdc3020, hts221, max30102, mpu6050,
                                 mpu9250, veml6030, veml6035 only)
+
+        ism330dhcx              Select the STMicroelectronics ISM330DHCX IMU
+                                Valid addresses 0x6a-0x6b, default 0x6b
 
         jc42                    Select any of the many JEDEC JC42.4-compliant
                                 temperature sensors, including:
@@ -3883,6 +3898,21 @@ Params:
         backlight-def-brightness
                                 Set the default brightness. Normal range 1-16.
                                 (default 16).
+
+
+Name:   mira016
+Info:   ams mira016 camera module.
+        Uses Unicam 1, which is the standard camera connector on most Pi
+        variants.
+Load:   dtoverlay=mira016,<param>=<val>
+Params: rotation                Mounting rotation of the camera sensor (0 or
+                                180, default 0)
+        orientation             Sensor orientation (0 = front, 1 = rear,
+                                2 = external, default external)
+        media-controller        Configure use of Media Controller API for
+                                configuring the sensor (default on)
+        cam0                    Adopt the default configuration for CAM0 on a
+                                Compute Module (CSI0, i2c_vc, and cam0_reg).
 
 
 Name:   mira220
