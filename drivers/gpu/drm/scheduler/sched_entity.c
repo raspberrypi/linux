@@ -512,8 +512,14 @@ struct drm_sched_job *drm_sched_entity_pop_job(struct drm_sched_entity *entity)
 		next = to_drm_sched_job(spsc_queue_peek(&entity->job_queue));
 		if (next) {
 			spin_lock(&entity->lock);
-			drm_sched_rq_update_fifo_locked(entity,
-							next->submit_ts);
+			/*
+			 * If entity is getting torn down via
+			 * drm_sched_entity_kill() we need to ensure it does
+			 * not get re-added to the tree behind it's back.
+			 */
+			if (!entity->stopped)
+				drm_sched_rq_update_fifo_locked(entity,
+								next->submit_ts);
 			spin_unlock(&entity->lock);
 		}
 	}
