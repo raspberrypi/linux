@@ -3226,6 +3226,7 @@ static void __split_huge_page_tail(struct folio *folio, int tail,
 	 * Don't pass it around before clear_compound_head().
 	 */
 	struct folio *new_folio = (struct folio *)page_tail;
+	unsigned long new_flags;
 
 	VM_BUG_ON_PAGE(atomic_read(&page_tail->_mapcount) != -1, page_tail);
 
@@ -3242,8 +3243,15 @@ static void __split_huge_page_tail(struct folio *folio, int tail,
 	 * unreferenced sub-pages of an anonymous THP: we can simply drop
 	 * PG_anon_exclusive (-> PG_mappedtodisk) for these here.
 	 */
-	page_tail->flags &= ~PAGE_FLAGS_CHECK_AT_PREP;
-	page_tail->flags |= (head->flags &
+	new_flags = page_tail->flags & ~PAGE_FLAGS_CHECK_AT_PREP;
+	/*
+	 * data_race() is used because folio->flags is only read here,
+	 * but a reference-less writer can still write to it, e.g.,
+	 * PG_waiters update from migration_entry_wait().
+	 * The flag is not transferred to new_flags as it is
+	 * folio specific, so it is not lost.
+	 */
+	new_flags |= data_race(head->flags) &
 			((1L << PG_referenced) |
 			 (1L << PG_swapbacked) |
 			 (1L << PG_swapcache) |
@@ -3260,7 +3268,19 @@ static void __split_huge_page_tail(struct folio *folio, int tail,
 			 (1L << PG_arch_3) |
 #endif
 			 (1L << PG_dirty) |
-			 LRU_GEN_MASK | LRU_REFS_MASK));
+			 LRU_GEN_MASK | LRU_REFS_MASK);
+
+	/*
+	 * Set PG_head before smp_wmb() and clear_compound_head().
+	 * After clear_compound_head() marks page_tail as a folio of its
+	 * own, page_tail->flags must not be modified by plain RMWs.
+	 * A plain RMW can cause a loss of atomic PG_* updates from
+	 * a reference-less writer, e.g., setting PG_waiters via
+	 * migration_entry_wait().
+	 */
+	if (new_order)
+		new_flags |= 1L << PG_head;
+	WRITE_ONCE(page_tail->flags, new_flags);
 
 	/* ->mapping in first and second tail page is replaced by other uses */
 	VM_BUG_ON_PAGE(tail > 2 && page_tail->mapping != TAIL_MAPPING,
@@ -3290,7 +3310,11 @@ static void __split_huge_page_tail(struct folio *folio, int tail,
 	 */
 	clear_compound_head(page_tail);
 	if (new_order) {
-		prep_compound_page(page_tail, new_order);
+		/*
+		 * PG_head is set above, so only set up the remaining
+		 * metadata on head page and tail pages.
+		 */
+		__prep_compound_page(page_tail, new_order);
 		folio_set_large_rmappable(new_folio);
 	}
 
