@@ -299,6 +299,9 @@ struct cfe_device {
 	bool job_ready;
 	bool job_queued;
 
+	/* Serialises the stream start and stop of the nodes */
+	struct mutex stream_lock;
+
 	/* parent device */
 	struct platform_device *pdev;
 	/* subdevice async Notifier */
@@ -1119,6 +1122,8 @@ static int cfe_start_streaming(struct vb2_queue *vq, unsigned int count)
 
 	cfe_dbg("%s: [%s] begin.\n", __func__, node_desc[node->id].name);
 
+	mutex_lock(&cfe->stream_lock);
+
 	if (!check_state(cfe, NODE_ENABLED, node->id)) {
 		cfe_err("%s node link is not enabled.\n",
 			node_desc[node->id].name);
@@ -1153,6 +1158,7 @@ static int cfe_start_streaming(struct vb2_queue *vq, unsigned int count)
 
 	if (!test_all_nodes(cfe, NODE_ENABLED, NODE_STREAMING)) {
 		cfe_dbg("Not all nodes are set to streaming yet!\n");
+		mutex_unlock(&cfe->stream_lock);
 		return 0;
 	}
 
@@ -1189,6 +1195,8 @@ static int cfe_start_streaming(struct vb2_queue *vq, unsigned int count)
 
 	cfe_dbg("%s: [%s] end.\n", __func__, node_desc[node->id].name);
 
+	mutex_unlock(&cfe->stream_lock);
+
 	return 0;
 
 err_disable_cfe:
@@ -1200,6 +1208,7 @@ err_pm_put:
 err_streaming:
 	cfe_return_buffers(node, VB2_BUF_STATE_QUEUED);
 	clear_state(cfe, NODE_STREAMING, node->id);
+	mutex_unlock(&cfe->stream_lock);
 
 	return ret;
 }
@@ -1212,6 +1221,8 @@ static void cfe_stop_streaming(struct vb2_queue *vq)
 	bool fe_stop;
 
 	cfe_dbg("%s: [%s] begin.\n", __func__, node_desc[node->id].name);
+
+	mutex_lock(&cfe->stream_lock);
 
 	spin_lock_irqsave(&cfe->state_lock, flags);
 	fe_stop = is_fe_enabled(cfe) &&
@@ -1239,6 +1250,8 @@ static void cfe_stop_streaming(struct vb2_queue *vq)
 	cfe_return_buffers(node, VB2_BUF_STATE_ERROR);
 
 	pm_runtime_put(&cfe->pdev->dev);
+
+	mutex_unlock(&cfe->stream_lock);
 
 	cfe_dbg("%s: [%s] end.\n", __func__, node_desc[node->id].name);
 }
@@ -2304,6 +2317,7 @@ static int cfe_probe(struct platform_device *pdev)
 	cfe->pdev = pdev;
 	cfe->fe_csi2_channel = -1;
 	spin_lock_init(&cfe->state_lock);
+	mutex_init(&cfe->stream_lock);
 
 	cfe->csi2.base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(cfe->csi2.base)) {
