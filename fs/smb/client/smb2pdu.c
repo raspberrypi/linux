@@ -4964,12 +4964,20 @@ smb2_writev_callback(struct mid_q_entry *mid)
 		if (written > wdata->subreq.len)
 			written &= 0xFFFF;
 
+		/*
+		 * The server must not report more bytes than were sent.  netfs
+		 * uses the subrequest length to work out which folios this
+		 * write has finished with, so it must not be changed here.
+		 */
+		if (written > wdata->subreq.len) {
+			result = -EIO;
+			break;
+		}
+
 		cifs_stats_bytes_written(tcon, written);
 
 		if (written < wdata->subreq.len)
 			wdata->result = -ENOSPC;
-		else
-			wdata->subreq.len = written;
 		break;
 	case MID_REQUEST_SUBMITTED:
 	case MID_RETRY_NEEDED:
