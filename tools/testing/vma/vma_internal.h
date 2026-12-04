@@ -1274,6 +1274,10 @@ static inline void userfaultfd_unmap_complete(struct mm_struct *mm,
 {
 }
 
+static inline void userfaultfd_unmap_abort(struct list_head *uf)
+{
+}
+
 # define ACCESS_PRIVATE(p, member) ((p)->member)
 
 static inline bool mm_flags_test(int flag, const struct mm_struct *mm)
