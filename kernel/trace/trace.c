@@ -7397,7 +7397,7 @@ static char *trace_user_fault_read(struct trace_user_buf_info *tinfo,
 		 */
 		preempt_enable_notrace();
 
-		ret = __copy_from_user(buffer, ptr, size);
+		ret = copy_from_user(buffer, ptr, size);
 
 		preempt_disable_notrace();
 		migrate_enable();
