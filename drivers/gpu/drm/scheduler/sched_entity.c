@@ -504,11 +504,18 @@ struct drm_sched_job *drm_sched_entity_pop_job(struct drm_sched_entity *entity)
 			struct drm_sched_rq *rq;
 
 			spin_lock(&entity->lock);
-			rq = entity->rq;
-			spin_lock(&rq->lock);
-			drm_sched_rq_update_fifo_locked(entity, rq,
-							next->submit_ts);
-			spin_unlock(&rq->lock);
+			/*
+			 * If entity is getting torn down via
+			 * drm_sched_entity_kill() we need to ensure it does
+			 * not get re-added to the tree behind it's back.
+			 */
+			if (!entity->stopped) {
+				rq = entity->rq;
+				spin_lock(&rq->lock);
+				drm_sched_rq_update_fifo_locked(entity, rq,
+								next->submit_ts);
+				spin_unlock(&rq->lock);
+			}
 			spin_unlock(&entity->lock);
 		}
 	}
