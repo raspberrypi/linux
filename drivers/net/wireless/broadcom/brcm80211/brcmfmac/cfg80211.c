@@ -2487,6 +2487,12 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	else
 		brcmf_dbg(TRACE, "Applied Vndr IEs for Assoc request\n");
 
+	/* Remember the requested BSSID for reporting a failed attempt */
+	if (sme->bssid)
+		memcpy(profile->req_bssid, sme->bssid, ETH_ALEN);
+	else
+		eth_zero_addr(profile->req_bssid);
+
 	set_bit(BRCMF_VIF_STATUS_CONNECTING, &ifp->vif->sme_state);
 
 	if (chan) {
@@ -6691,7 +6697,13 @@ brcmf_bss_connect_done(struct brcmf_cfg80211_info *cfg,
 			bphy_err(ifp->drvr, "connect failed: event %u status %u reason %u\n",
 				 e->event_code, e->status, e->reason);
 		}
-		conn_params.links[0].bssid = profile->bssid;
+		/*
+		 * profile->bssid is only valid once the link is up. For a
+		 * failed attempt report the BSSID that was asked for, which
+		 * is all zeros if the caller left the choice to the firmware.
+		 */
+		conn_params.links[0].bssid = completed ? profile->bssid :
+							 profile->req_bssid;
 		conn_params.req_ie = conn_info->req_ie;
 		conn_params.req_ie_len = conn_info->req_ie_len;
 		conn_params.resp_ie = conn_info->resp_ie;
