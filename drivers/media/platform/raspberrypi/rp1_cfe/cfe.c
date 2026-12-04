@@ -301,6 +301,8 @@ struct cfe_device {
 
 	/* Serialises the stream start and stop of the nodes */
 	struct mutex stream_lock;
+	/* The sensor has been started */
+	bool sensor_streaming;
 
 	/* parent device */
 	struct platform_device *pdev;
@@ -1192,6 +1194,7 @@ static int cfe_start_streaming(struct vb2_queue *vq, unsigned int count)
 		cfe_err("stream on failed in subdev\n");
 		goto err_disable_cfe;
 	}
+	cfe->sensor_streaming = true;
 
 	cfe_dbg("%s: [%s] end.\n", __func__, node_desc[node->id].name);
 
@@ -1236,8 +1239,11 @@ static void cfe_stop_streaming(struct vb2_queue *vq)
 
 	if (!test_any_node(cfe, NODE_STREAMING)) {
 		/* Stop streaming the sensor and disable the peripheral. */
-		if (v4l2_subdev_call(cfe->sensor, video, s_stream, 0) < 0)
-			cfe_err("stream off failed in subdev\n");
+		if (cfe->sensor_streaming) {
+			if (v4l2_subdev_call(cfe->sensor, video, s_stream, 0) < 0)
+				cfe_err("stream off failed in subdev\n");
+			cfe->sensor_streaming = false;
+		}
 
 		csi2_close_rx(&cfe->csi2);
 
@@ -2631,6 +2637,8 @@ static int __maybe_unused cfe_resume(struct device *dev)
 	cfg_reg_write(cfe, MIPICFG_INTE, MIPICFG_INT_CSI_DMA | MIPICFG_INT_PISP_FE);
 	csi2_open_rx(&cfe->csi2);
 
+	/* Resume starts the sensor even if not all the nodes were streaming */
+	cfe->sensor_streaming = true;
 	ret = v4l2_subdev_call(cfe->sensor, video, s_stream, 1);
 	if (ret < 0)
 		cfe_err("stream on failed in subdev\n");
