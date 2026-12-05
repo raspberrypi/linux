@@ -616,10 +616,13 @@ struct vc6_gamma_entry {
 	u32 grad_term;
 };
 
-#define VC6D_HVS_SET_GAMMA_ENTRY(x, c, g) (struct vc6_gamma_entry){	\
-	.x_c_terms = VC4_SET_FIELD((x), SCALER6D_DSPGAMMA_OFF_X) |	\
-		     VC4_SET_FIELD((c), SCALER6D_DSPGAMMA_OFF_C),	\
-	.grad_term = (g)						\
+static inline struct vc6_gamma_entry vc6d_hvs_gamma_entry(u32 x, u32 c, u32 g)
+{
+	return (struct vc6_gamma_entry) {
+		.x_c_terms = VC4_SET_FIELD(x, SCALER6D_DSPGAMMA_OFF_X) |
+			     VC4_SET_FIELD(c, SCALER6D_DSPGAMMA_OFF_C),
+		.grad_term = g,
+	};
 }
 
 struct vc4_crtc {
