@@ -80,7 +80,7 @@ static const struct debugfs_reg32 crtc_regs[] = {
 	VC4_REG32(PV_HACT_ACT),
 };
 
-static unsigned int
+unsigned int
 vc4_crtc_get_cob_allocation(struct vc4_dev *vc4, unsigned int channel)
 {
 	struct vc4_hvs *hvs = vc4->hvs;
@@ -895,6 +895,9 @@ void vc4_crtc_handle_vblank(struct vc4_crtc *crtc)
 
 	drm_crtc_handle_vblank(&crtc->base);
 	vc4_crtc_handle_page_flip(crtc);
+
+	if (READ_ONCE(crtc->gamma_reload))
+		schedule_work(&crtc->gamma_work);
 }
 
 static irqreturn_t vc4_crtc_irq_handler(int irq, void *data)
@@ -1414,6 +1417,13 @@ static void vc4_set_crtc_possible_masks(struct drm_device *drm,
  * Returns:
  * 0 on success, a negative error code on failure.
  */
+static void vc4_crtc_cancel_gamma_work(struct drm_device *drm, void *data)
+{
+	struct vc4_crtc *vc4_crtc = data;
+
+	cancel_work_sync(&vc4_crtc->gamma_work);
+}
+
 int __vc4_crtc_init(struct drm_device *drm,
 		    struct platform_device *pdev,
 		    struct vc4_crtc *vc4_crtc,
@@ -1432,8 +1442,13 @@ int __vc4_crtc_init(struct drm_device *drm,
 	vc4_crtc->pdev = pdev;
 	vc4_crtc->feeds_txp = feeds_txp;
 	spin_lock_init(&vc4_crtc->irq_lock);
+	INIT_WORK(&vc4_crtc->gamma_work, vc5_hvs_gamma_work);
 	ret = drmm_crtc_init_with_planes(drm, crtc, primary_plane, NULL,
 					 crtc_funcs, data->name);
+	if (ret)
+		return ret;
+
+	ret = drmm_add_action_or_reset(drm, vc4_crtc_cancel_gamma_work, vc4_crtc);
 	if (ret)
 		return ret;
 
@@ -1463,27 +1478,14 @@ int __vc4_crtc_init(struct drm_device *drm,
 	} else if (vc4->gen == VC4_GEN_6_C) {
 		/* No display gamma block on 2712C0. */
 		drm_crtc_enable_color_mgmt(crtc, 0, true, 0);
-	} else if (vc4->gen == VC4_GEN_6_D) {
+	} else {
 		/* This is a lie for hvs5 which uses a 16 point PWL, but it
 		 * allows for something smarter than just 16 linearly spaced
-		 * segments. Conversion is done in vc5_hvs_update_gamma_lut.
+		 * segments. Conversion is done in vc6_hvs_update_gamma_lut.
 		 */
 		drm_mode_crtc_set_gamma_size(crtc, 256);
 		drm_crtc_enable_color_mgmt(crtc, 0, true, crtc->gamma_size);
-
-		/* Initialize the gamma PWL entries. Assume 12-bit pipeline,
-		 * evenly spread over full range.
-		 */
-		for (i = 0; i < SCALER6D_DSPGAMMA_NUM_POINTS; i++) {
-			vc4_crtc->pwl_r[i] =
-				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
-			vc4_crtc->pwl_g[i] =
-				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
-			vc4_crtc->pwl_b[i] =
-				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
-			vc4_crtc->pwl_a[i] =
-				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
-		}
+		vc6_hvs_reset_gamma_pwl(vc4_crtc);
 	}
 
 	return 0;
