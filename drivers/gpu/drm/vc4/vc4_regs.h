@@ -763,8 +763,8 @@
 #define SCALER6D_PROF2				0x000001a8
 
 #define SCALER6D_DITHERGAMMA			0x00000500
-# define SCALER6D_DITHERGAMMA_GAMMA(chan)	BIT(7 + chan * 8)
-# define SCALER6D_DITHERGAMMA_CSC(chan)		BIT(6 + chan * 8)
+# define SCALER6D_DITHERGAMMA_GAMMA(chan)	BIT(7 + (chan) * 8)
+# define SCALER6D_DITHERGAMMA_CSC(chan)		BIT(6 + (chan) * 8)
 
 #define SCALER6D_DISPX_CSC(x)			(0x00000400 + (x) * 0x40)
 #define SCALER6D_DISPX_CSC_MAT0(x, row)		(SCALER6D_DISPX_CSC(x) + (row) * 0x10)

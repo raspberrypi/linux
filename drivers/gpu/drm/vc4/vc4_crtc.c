@@ -1472,13 +1472,13 @@ int __vc4_crtc_init(struct drm_device *drm,
 		 */
 		for (i = 0; i < SCALER6D_DSPGAMMA_NUM_POINTS; i++) {
 			vc4_crtc->pwl_r[i] =
-				VC6D_HVS_SET_GAMMA_ENTRY(i << 8, i << 12, 1 << 8);
+				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
 			vc4_crtc->pwl_g[i] =
-				VC6D_HVS_SET_GAMMA_ENTRY(i << 8, i << 12, 1 << 8);
+				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
 			vc4_crtc->pwl_b[i] =
-				VC6D_HVS_SET_GAMMA_ENTRY(i << 8, i << 12, 1 << 8);
+				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
 			vc4_crtc->pwl_a[i] =
-				VC6D_HVS_SET_GAMMA_ENTRY(i << 8, i << 12, 1 << 8);
+				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
 		}
 	}
 
