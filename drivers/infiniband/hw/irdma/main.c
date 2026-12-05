@@ -213,9 +213,10 @@ static void irdma_remove(struct auxiliary_device *aux_dev)
 							    adev);
 	struct ice_pf *pf = iidc_adev->pf;
 	struct irdma_device *iwdev = auxiliary_get_drvdata(aux_dev);
+	u16 vsi_num = iwdev->vsi_num;
 
 	irdma_ib_unregister_device(iwdev);
-	ice_rdma_update_vsi_filter(pf, iwdev->vsi_num, false);
+	ice_rdma_update_vsi_filter(pf, vsi_num, false);
 
 	pr_debug("INIT: Gen2 PF[%d] device remove success\n", PCI_FUNC(pf->pdev->devfn));
 }
