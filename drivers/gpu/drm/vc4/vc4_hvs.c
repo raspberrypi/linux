@@ -706,6 +706,28 @@ static void vc6_hvs_update_gamma_lut(struct drm_crtc *crtc)
 	vc6_hvs_lut_load(crtc);
 }
 
+/* The gamma PWL is bypassed unless CSC_EN is set as well. */
+static void vc6d_hvs_enable_colour(struct vc4_hvs *hvs, unsigned int chan,
+				   bool gamma)
+{
+	unsigned long flags;
+	u32 reg;
+
+	spin_lock_irqsave(&hvs->mm_lock, flags);
+	reg = HVS_READ(SCALER6D_DITHERGAMMA);
+	reg &= ~SCALER6D_DITHERGAMMA_GAMMA(chan);
+	if (gamma)
+		reg |= SCALER6D_DITHERGAMMA_GAMMA(chan);
+	HVS_WRITE(SCALER6D_DITHERGAMMA, reg);
+	spin_unlock_irqrestore(&hvs->mm_lock, flags);
+
+	reg = HVS_READ(SCALER6_DISPX_CTRL1(chan));
+	reg &= ~SCALER6_DISPX_CTRL1_CSC_EN;
+	if (gamma)
+		reg |= SCALER6_DISPX_CTRL1_CSC_EN;
+	HVS_WRITE(SCALER6_DISPX_CTRL1(chan), reg);
+}
+
 static void vc4_hvs_irq_enable_eof(struct vc4_hvs *hvs,
 				   unsigned int channel)
 {
@@ -1222,8 +1244,10 @@ static int vc6_hvs_init_channel(struct vc4_hvs *hvs, struct drm_crtc *crtc,
 		  VC4_SET_FIELD(vdisplay - 1,
 				SCALER6_DISPX_CTRL0_LINES));
 
-	if (vc4->gen == VC4_GEN_6_D)
+	if (vc4->gen == VC4_GEN_6_D) {
 		vc6_hvs_lut_load(crtc);
+		vc6d_hvs_enable_colour(hvs, chan, crtc->state->gamma_lut);
+	}
 
 	drm_dev_exit(idx);
 
@@ -1586,19 +1610,10 @@ void vc4_hvs_atomic_flush(struct drm_crtc *crtc,
 			}
 			HVS_WRITE(SCALER_DISPBKGNDX(channel), dispbkgndx);
 		} else {
-			u32 dither_gamma = HVS_READ(SCALER6D_DITHERGAMMA);
-
-			if (crtc->state->gamma_lut) {
+			if (crtc->state->gamma_lut)
 				vc6_hvs_update_gamma_lut(crtc);
-				dither_gamma |= SCALER6D_DITHERGAMMA_GAMMA(channel);
-			} else {
-				/* Unsetting DISPBKGND_GAMMA skips the gamma lut step
-				 * in hardware, which is the same as a linear lut that
-				 * DRM expects us to use in absence of a user lut.
-				 */
-				dither_gamma &= ~SCALER6D_DITHERGAMMA_GAMMA(channel);
-			}
-			HVS_WRITE(SCALER6D_DITHERGAMMA, dither_gamma);
+			vc6d_hvs_enable_colour(hvs, channel,
+					       crtc->state->gamma_lut);
 		}
 	}
 
