@@ -1222,7 +1222,7 @@ static int vc6_hvs_init_channel(struct vc4_hvs *hvs, struct drm_crtc *crtc,
 		  VC4_SET_FIELD(vdisplay - 1,
 				SCALER6_DISPX_CTRL0_LINES));
 
-	if (vc4->gen > VC4_GEN_6_D)
+	if (vc4->gen == VC4_GEN_6_D)
 		vc6_hvs_lut_load(crtc);
 
 	drm_dev_exit(idx);
