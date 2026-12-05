@@ -527,6 +527,12 @@
 # define SCALER_OLEDCOEF2_R_TO_B_MASK           VC4_MASK(9, 0)
 # define SCALER_OLEDCOEF2_R_TO_B_SHIFT          0
 
+#define SCALER5_OLEDOFFS(x)			(0x00000080 + (x) * 0x10)
+# define SCALER5_OLEDOFFS_ENB			BIT(28)
+#define SCALER5_OLEDCOEF0(x)			(0x00000084 + (x) * 0x10)
+#define SCALER5_OLEDCOEF1(x)			(0x00000088 + (x) * 0x10)
+#define SCALER5_OLEDCOEF2(x)			(0x0000008c + (x) * 0x10)
+
 /* Slave addresses for DMAing from HVS composition output to other
  * devices.  The top bits are valid only in !FIFO32 mode.
  */
@@ -804,6 +810,8 @@
  * chan 2 at 0x2800).
  */
 #define SCALER6D_DSPGAMMA_NUM_POINTS		16
+#define SCALER5_DSPGAMMA_START			0x00002000
+#define SCALER5_DSPGAMMA_CHAN_OFFSET		0x400
 #define SCALER6D_DSPGAMMA_START			0x00008800
 #define SCALER6D_DSPGAMMA_CHAN_OFFSET		0x200
 # define SCALER6D_DSPGAMMA_OFF_X_MASK		VC4_MASK(31, 20)

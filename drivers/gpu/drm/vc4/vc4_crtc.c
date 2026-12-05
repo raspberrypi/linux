@@ -80,7 +80,7 @@ static const struct debugfs_reg32 crtc_regs[] = {
 	VC4_REG32(PV_HACT_ACT),
 };
 
-static unsigned int
+unsigned int
 vc4_crtc_get_cob_allocation(struct vc4_dev *vc4, unsigned int channel)
 {
 	struct vc4_hvs *hvs = vc4->hvs;
@@ -1459,27 +1459,14 @@ int __vc4_crtc_init(struct drm_device *drm,
 	} else if (vc4->gen == VC4_GEN_6_C) {
 		/* No display gamma block on 2712C0. */
 		drm_crtc_enable_color_mgmt(crtc, 0, true, 0);
-	} else if (vc4->gen == VC4_GEN_6_D) {
+	} else {
 		/* This is a lie for hvs5 which uses a 16 point PWL, but it
 		 * allows for something smarter than just 16 linearly spaced
-		 * segments. Conversion is done in vc5_hvs_update_gamma_lut.
+		 * segments. Conversion is done in vc6_hvs_update_gamma_lut.
 		 */
 		drm_mode_crtc_set_gamma_size(crtc, 256);
 		drm_crtc_enable_color_mgmt(crtc, 0, true, crtc->gamma_size);
-
-		/* Initialize the gamma PWL entries. Assume 12-bit pipeline,
-		 * evenly spread over full range.
-		 */
-		for (i = 0; i < SCALER6D_DSPGAMMA_NUM_POINTS; i++) {
-			vc4_crtc->pwl_r[i] =
-				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
-			vc4_crtc->pwl_g[i] =
-				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
-			vc4_crtc->pwl_b[i] =
-				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
-			vc4_crtc->pwl_a[i] =
-				vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
-		}
+		vc6_hvs_reset_gamma_pwl(vc4_crtc);
 	}
 
 	return 0;

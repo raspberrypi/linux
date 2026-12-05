@@ -640,7 +640,7 @@ struct vc4_crtc {
 			u8 lut_g[256];
 			u8 lut_b[256];
 		};
-		struct {  /* VC6_D gamma PWL entries */
+		struct {  /* VC5 and VC6_D gamma PWL entries */
 			struct vc6_gamma_entry pwl_r[SCALER6D_DSPGAMMA_NUM_POINTS];
 			struct vc6_gamma_entry pwl_g[SCALER6D_DSPGAMMA_NUM_POINTS];
 			struct vc6_gamma_entry pwl_b[SCALER6D_DSPGAMMA_NUM_POINTS];
@@ -1057,6 +1057,7 @@ void vc4_crtc_destroy_state(struct drm_crtc *crtc,
 void vc4_crtc_reset(struct drm_crtc *crtc);
 void vc4_crtc_handle_vblank(struct vc4_crtc *crtc);
 void vc4_crtc_send_vblank(struct drm_crtc *crtc);
+unsigned int vc4_crtc_get_cob_allocation(struct vc4_dev *vc4, unsigned int channel);
 int vc4_crtc_late_register(struct drm_crtc *crtc);
 void vc4_crtc_get_margins(struct drm_crtc_state *state,
 			  unsigned int *left, unsigned int *right,
@@ -1142,6 +1143,7 @@ void vc4_hvs_atomic_enable(struct drm_crtc *crtc, struct drm_atomic_state *state
 void vc4_hvs_atomic_disable(struct drm_crtc *crtc, struct drm_atomic_state *state);
 void vc4_hvs_atomic_flush(struct drm_crtc *crtc, struct drm_atomic_state *state);
 void vc4_hvs_dump_state(struct vc4_hvs *hvs);
+void vc6_hvs_reset_gamma_pwl(struct vc4_crtc *vc4_crtc);
 void vc4_hvs_unmask_underrun(struct vc4_hvs *hvs, int channel);
 void vc4_hvs_mask_underrun(struct vc4_hvs *hvs, int channel);
 int vc4_hvs_debugfs_init(struct drm_minor *minor);
