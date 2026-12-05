@@ -299,14 +299,15 @@ static void io_zcrx_sync_for_device(struct page_pool *pool,
 				    struct net_iov *niov)
 {
 #if defined(CONFIG_HAS_DMA) && defined(CONFIG_DMA_NEED_SYNC)
+	struct io_zcrx_ifq *ifq = io_pp_to_ifq(pool);
 	dma_addr_t dma_addr;
 
 	unsigned niov_size;
 
-	if (!dma_dev_need_sync(pool->p.dev))
+	if (!ifq->kern_readable || !dma_dev_need_sync(pool->p.dev))
 		return;
 
-	niov_size = 1U << io_pp_to_ifq(pool)->niov_shift;
+	niov_size = 1U << ifq->niov_shift;
 	dma_addr = page_pool_get_dma_addr_netmem(net_iov_to_netmem(niov));
 	__dma_sync_single_for_device(pool->p.dev, dma_addr + pool->p.offset,
 				     niov_size, pool->p.dma_dir);
@@ -902,6 +903,10 @@ static int io_pp_zc_init(struct page_pool *pp)
 	if (ret)
 		return ret;
 
+	if (!ifq->kern_readable) {
+		pp->dma_sync_for_cpu = false;
+		pp->dma_sync = false;
+	}
 	percpu_ref_get(&ifq->ctx->refs);
 	return 0;
 }
