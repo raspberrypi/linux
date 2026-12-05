@@ -8475,7 +8475,8 @@ brcmf_set_channel(struct brcmf_cfg80211_info *cfg, struct ieee80211_channel *cha
 	if (chspec != INVCHANSPEC) {
 		err = brcmf_fil_iovar_int_set(ifp, "chanspec", chspec);
 		if (err) {
-			brcmf_err("set chanspec 0x%04x fail, reason %d\n", chspec, err);
+			brcmf_dbg(INFO, "set chanspec 0x%04x fail, reason %d\n",
+				  chspec, err);
 			err = -EINVAL;
 		}
 	} else {
@@ -8610,7 +8611,7 @@ static void brcmf_cfg80211_reg_notifier(struct wiphy *wiphy,
 		if ((isupper(ccreq.country_abbrev[0]) &&
 		     isupper(ccreq.country_abbrev[1])) ||
 		    !saved_ccode[0])
-			return;
+			goto reapply_channel_list;
 		alpha2 = saved_ccode;
 		pr_debug("brcmfmac: substituting saved ccode %c%c\n",
 			 alpha2[0], alpha2[1]);
@@ -8628,6 +8629,10 @@ static void brcmf_cfg80211_reg_notifier(struct wiphy *wiphy,
 		  alpha2[0], alpha2[1]);
 
 	err = brcmf_translate_country_code(ifp->drvr, alpha2, &ccreq);
+	if (err == -EAGAIN) {
+		/* Same country */
+		goto reapply_channel_list;
+	}
 	if (err)
 		return;
 
@@ -8636,6 +8641,12 @@ static void brcmf_cfg80211_reg_notifier(struct wiphy *wiphy,
 		bphy_err(drvr, "Firmware rejected country setting\n");
 		return;
 	}
+
+reapply_channel_list:
+	/* cfg80211 has just rebuilt the channel flags from its regulatory rules
+	 * (country IE on connect, restore after disconnect), re-enabling channels
+	 * the firmware does not support. Apply the firmware's channel list again.
+	 */
 	brcmf_setup_wiphybands(cfg);
 }
 
