@@ -743,6 +743,21 @@ static void vc6d_hvs_load_ctm(struct vc4_hvs *hvs, unsigned int chan,
 	HVS_WRITE(SCALER6D_DISPX_CSC_CFG(chan), 0);
 }
 
+static void vc6c_hvs_load_ctm(struct vc4_hvs *hvs, unsigned int chan,
+			      const struct drm_color_ctm *ctm)
+{
+	unsigned int row, col;
+
+	HVS_WRITE(SCALER6C_CFC2_MA_LSHF(chan), 0);
+	for (row = 0; row < 3; row++) {
+		for (col = 0; col < 3; col++)
+			HVS_WRITE(SCALER6C_CFC2_MA_COEFF(chan, row, col),
+				  vc5_ctm_to_fixed(ctm->matrix[row * 3 + col],
+						   22, 25));
+		HVS_WRITE(SCALER6C_CFC2_MA_COEFF(chan, row, 3), 0);
+	}
+}
+
 /* The gamma PWL and CSC matrix are bypassed unless CSC_EN is set as well. */
 static void vc6d_hvs_enable_colour(struct vc4_hvs *hvs, unsigned int chan,
 				   bool gamma, bool ctm)
@@ -773,8 +788,22 @@ static void vc4_hvs_update_colour(struct vc4_hvs *hvs, struct drm_crtc *crtc)
 	struct drm_crtc_state *state = crtc->state;
 	unsigned int chan = to_vc4_crtc_state(state)->assigned_channel;
 	const struct drm_color_ctm *ctm = state->ctm ? state->ctm->data : NULL;
+	u32 reg;
 
 	switch (hvs->vc4->gen) {
+	case VC4_GEN_6_C:
+		if (ctm)
+			vc6c_hvs_load_ctm(hvs, chan, ctm);
+		HVS_WRITE(SCALER6C_CFC2_NL_CSC_CTRL(chan),
+			  ctm ? SCALER6C_CFC2_NL_CSC_CTRL_MA_EN : 0);
+
+		reg = HVS_READ(SCALER6_DISPX_CTRL1(chan));
+		reg &= ~SCALER6_DISPX_CTRL1_CSC_EN;
+		if (ctm)
+			reg |= SCALER6_DISPX_CTRL1_CSC_EN;
+		HVS_WRITE(SCALER6_DISPX_CTRL1(chan), reg);
+		break;
+
 	case VC4_GEN_6_D:
 		if (state->gamma_lut)
 			vc6_hvs_update_gamma_lut(crtc);
