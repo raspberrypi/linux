@@ -664,31 +664,34 @@ static void vc6_hvs_lut_load(struct drm_crtc *crtc)
 	}
 }
 
+static struct vc6_gamma_entry vc6_hvs_gamma_entry_from_lut(u16 lut_start,
+							   u16 lut_end,
+							   unsigned int i,
+							   unsigned int step)
+{
+	u32 start = drm_color_lut_extract(lut_start, 12);
+	u32 end = drm_color_lut_extract(lut_end, 12);
+
+	/* Negative gradients not permitted by the hardware, so
+	 * flatten such points out.
+	 */
+	if (end < start)
+		end = start;
+
+	/* Assume 12bit pipeline.
+	 * X evenly spread over full range (12 bit).
+	 * C as U12.4 format.
+	 * Gradient as U4.8 format.
+	 */
+	return vc6d_hvs_gamma_entry(i << 8, start << 4,
+				    ((end - start) << 4) / (step - 1));
+}
+
 static void vc6_hvs_update_gamma_lut(struct drm_crtc *crtc)
 {
 	struct vc4_crtc *vc4_crtc = to_vc4_crtc(crtc);
 	struct drm_color_lut *lut = crtc->state->gamma_lut->data;
 	unsigned int step, i;
-	u32 start, end;
-
-#define VC6D_HVS_UPDATE_GAMMA_ENTRY_FROM_LUT(pwl, chan)			\
-	start = drm_color_lut_extract(lut[i * step].chan, 12);		\
-	end = drm_color_lut_extract(lut[(i + 1) * step - 1].chan, 12);	\
-									\
-	/* Negative gradients not permitted by the hardware, so		\
-	 * flatten such points out.					\
-	 */								\
-	if (end < start)						\
-		end = start;						\
-									\
-	/* Assume 12bit pipeline.					\
-	 * X evenly spread over full range (12 bit).			\
-	 * C as U12.4 format.						\
-	 * Gradient as U4.8 format.					\
-	 */								\
-	vc4_crtc->pwl[i] =						\
-		VC6D_HVS_SET_GAMMA_ENTRY(i << 8, start << 4,		\
-				((end - start) << 4) / (step - 1))
 
 	/* HVS6 has a 16 point piecewise linear function for each colour
 	 * channel (including alpha on channel 2) on each display channel.
@@ -698,9 +701,15 @@ static void vc6_hvs_update_gamma_lut(struct drm_crtc *crtc)
 	 */
 	step = crtc->gamma_size / SCALER6D_DSPGAMMA_NUM_POINTS;
 	for (i = 0; i < SCALER6D_DSPGAMMA_NUM_POINTS; i++) {
-		VC6D_HVS_UPDATE_GAMMA_ENTRY_FROM_LUT(pwl_r, red);
-		VC6D_HVS_UPDATE_GAMMA_ENTRY_FROM_LUT(pwl_g, green);
-		VC6D_HVS_UPDATE_GAMMA_ENTRY_FROM_LUT(pwl_b, blue);
+		const struct drm_color_lut *start = &lut[i * step];
+		const struct drm_color_lut *end = &lut[(i + 1) * step - 1];
+
+		vc4_crtc->pwl_r[i] =
+			vc6_hvs_gamma_entry_from_lut(start->red, end->red, i, step);
+		vc4_crtc->pwl_g[i] =
+			vc6_hvs_gamma_entry_from_lut(start->green, end->green, i, step);
+		vc4_crtc->pwl_b[i] =
+			vc6_hvs_gamma_entry_from_lut(start->blue, end->blue, i, step);
 	}
 
 	vc6_hvs_lut_load(crtc);
@@ -1716,6 +1725,7 @@ void vc4_hvs_atomic_flush(struct drm_crtc *crtc,
 	if (crtc->state->color_mgmt_changed) {
 		if (vc4->gen == VC4_GEN_4) {
 			u32 dispbkgndx = HVS_READ(SCALER_DISPBKGNDX(channel));
+
 			if (crtc->state->gamma_lut) {
 				vc4_hvs_update_gamma_lut(hvs, vc4_crtc);
 				dispbkgndx |= SCALER_DISPBKGND_GAMMA;
