@@ -1456,6 +1456,9 @@ int __vc4_crtc_init(struct drm_device *drm,
 			vc4_crtc->lut_g[i] = i;
 			vc4_crtc->lut_b[i] = i;
 		}
+	} else if (vc4->gen == VC4_GEN_6_C) {
+		/* No display gamma block on 2712C0. */
+		drm_crtc_enable_color_mgmt(crtc, 0, true, 0);
 	} else if (vc4->gen == VC4_GEN_6_D) {
 		/* This is a lie for hvs5 which uses a 16 point PWL, but it
 		 * allows for something smarter than just 16 linearly spaced

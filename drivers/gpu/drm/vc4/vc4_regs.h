@@ -784,6 +784,13 @@
 # define SCALER6D_CSC_CLAMP_LOW_SHIFT		4
 #define SCALER6D_DISPX_CSC_CFG(x)		(SCALER6D_DISPX_CSC(x) + 0xc)
 
+/* Per display colour format conversion on 2712C0. */
+#define SCALER6C_CFC2(x)			(0x00008000 + (x) * 0x200)
+#define SCALER6C_CFC2_NL_CSC_CTRL(x)		(SCALER6C_CFC2(x) + 0x0)
+# define SCALER6C_CFC2_NL_CSC_CTRL_MA_EN	BIT(15)
+#define SCALER6C_CFC2_MA_LSHF(x)		(SCALER6C_CFC2(x) + 0x4)
+#define SCALER6C_CFC2_MA_COEFF(x, row, col)	(SCALER6C_CFC2(x) + 0x8 + ((row) * 4 + (col)) * 4)
+
 /* Gamma PWL for each channel. 16 points for each of 4 colour channels (alpha
  * only on channel 2). 8 bytes per entry, offsets first, then gradient:
  *   Y = GRAD * X + C
