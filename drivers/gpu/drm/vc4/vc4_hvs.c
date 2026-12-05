@@ -1341,6 +1341,11 @@ int vc4_hvs_atomic_check(struct drm_crtc *crtc, struct drm_atomic_state *state)
 	if (hweight32(crtc_state->connector_mask) > 1)
 		return -EINVAL;
 
+	/* The LUT is copied into fixed size arrays. */
+	if (crtc_state->gamma_lut &&
+	    drm_color_lut_size(crtc_state->gamma_lut) != crtc->gamma_size)
+		return -EINVAL;
+
 	drm_atomic_crtc_state_for_each_plane_state(plane, plane_state, crtc_state) {
 		u32 plane_dlist_count = vc4_plane_dlist_size(plane_state);
 
