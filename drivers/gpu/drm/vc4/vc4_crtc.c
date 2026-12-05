@@ -1450,6 +1450,12 @@ int __vc4_crtc_init(struct drm_device *drm,
 		 * implemented as private driver state in vc4_kms, not here.
 		 */
 		drm_crtc_enable_color_mgmt(crtc, 0, true, crtc->gamma_size);
+
+		for (i = 0; i < crtc->gamma_size; i++) {
+			vc4_crtc->lut_r[i] = i;
+			vc4_crtc->lut_g[i] = i;
+			vc4_crtc->lut_b[i] = i;
+		}
 	} else if (vc4->gen == VC4_GEN_6_D) {
 		/* This is a lie for hvs5 which uses a 16 point PWL, but it
 		 * allows for something smarter than just 16 linearly spaced
@@ -1471,12 +1477,6 @@ int __vc4_crtc_init(struct drm_device *drm,
 			vc4_crtc->pwl_a[i] =
 				VC6D_HVS_SET_GAMMA_ENTRY(i << 8, i << 12, 1 << 8);
 		}
-	}
-
-	for (i = 0; i < crtc->gamma_size; i++) {
-		vc4_crtc->lut_r[i] = i;
-		vc4_crtc->lut_g[i] = i;
-		vc4_crtc->lut_b[i] = i;
 	}
 
 	return 0;
