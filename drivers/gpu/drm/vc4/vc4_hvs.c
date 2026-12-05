@@ -1607,10 +1607,21 @@ void vc4_hvs_atomic_flush(struct drm_crtc *crtc,
 				vc4_hvs_update_gamma_lut(hvs, vc4_crtc);
 				dispbkgndx |= SCALER_DISPBKGND_GAMMA;
 			} else {
+				unsigned int i;
+
 				/* Unsetting DISPBKGND_GAMMA skips the gamma lut step
 				 * in hardware, which is the same as a linear lut that
 				 * DRM expects us to use in absence of a user lut.
+				 *
+				 * vc4_hvs_init_channel() runs after this on a
+				 * modeset, and enables the stored lut, so make it
+				 * linear.
 				 */
+				for (i = 0; i < crtc->gamma_size; i++) {
+					vc4_crtc->lut_r[i] = i;
+					vc4_crtc->lut_g[i] = i;
+					vc4_crtc->lut_b[i] = i;
+				}
 				dispbkgndx &= ~SCALER_DISPBKGND_GAMMA;
 			}
 			HVS_WRITE(SCALER_DISPBKGNDX(channel), dispbkgndx);
