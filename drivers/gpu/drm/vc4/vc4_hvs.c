@@ -706,26 +706,86 @@ static void vc6_hvs_update_gamma_lut(struct drm_crtc *crtc)
 	vc6_hvs_lut_load(crtc);
 }
 
-/* The gamma PWL is bypassed unless CSC_EN is set as well. */
+/* Converts a DRM S31.32 sign-magnitude value to two's complement with
+ * frac_bits fractional bits, saturating to width bits.
+ */
+static u32 vc5_ctm_to_fixed(u64 in, unsigned int frac_bits,
+			    unsigned int width)
+{
+	s64 max = BIT_ULL(width - 1) - 1;
+	s64 val = min_t(u64, (in & ~BIT_ULL(63)) >> (32 - frac_bits), max);
+
+	if (in & BIT_ULL(63))
+		val = -val;
+
+	return val & GENMASK(width - 1, 0);
+}
+
+static void vc6d_hvs_load_ctm(struct vc4_hvs *hvs, unsigned int chan,
+			      const struct drm_color_ctm *ctm)
+{
+	const u64 *m = ctm->matrix;
+	unsigned int row;
+
+	for (row = 0; row < 3; row++) {
+		HVS_WRITE(SCALER6D_DISPX_CSC_MAT0(chan, row),
+			  VC4_SET_FIELD(vc5_ctm_to_fixed(m[row * 3 + 0], 13, 16),
+					SCALER6D_CSC_MAT0_RY));
+		HVS_WRITE(SCALER6D_DISPX_CSC_MAT1(chan, row),
+			  VC4_SET_FIELD(vc5_ctm_to_fixed(m[row * 3 + 1], 13, 16),
+					SCALER6D_CSC_MAT1_GU) |
+			  VC4_SET_FIELD(vc5_ctm_to_fixed(m[row * 3 + 2], 13, 16),
+					SCALER6D_CSC_MAT1_BV));
+		HVS_WRITE(SCALER6D_DISPX_CSC_CLAMP(chan, row),
+			  VC4_SET_FIELD(0xfff, SCALER6D_CSC_CLAMP_HIGH) |
+			  VC4_SET_FIELD(0, SCALER6D_CSC_CLAMP_LOW));
+	}
+	HVS_WRITE(SCALER6D_DISPX_CSC_CFG(chan), 0);
+}
+
+/* The gamma PWL and CSC matrix are bypassed unless CSC_EN is set as well. */
 static void vc6d_hvs_enable_colour(struct vc4_hvs *hvs, unsigned int chan,
-				   bool gamma)
+				   bool gamma, bool ctm)
 {
 	unsigned long flags;
 	u32 reg;
 
 	spin_lock_irqsave(&hvs->mm_lock, flags);
 	reg = HVS_READ(SCALER6D_DITHERGAMMA);
-	reg &= ~SCALER6D_DITHERGAMMA_GAMMA(chan);
+	reg &= ~(SCALER6D_DITHERGAMMA_GAMMA(chan) |
+		 SCALER6D_DITHERGAMMA_CSC(chan));
 	if (gamma)
 		reg |= SCALER6D_DITHERGAMMA_GAMMA(chan);
+	if (ctm)
+		reg |= SCALER6D_DITHERGAMMA_CSC(chan);
 	HVS_WRITE(SCALER6D_DITHERGAMMA, reg);
 	spin_unlock_irqrestore(&hvs->mm_lock, flags);
 
 	reg = HVS_READ(SCALER6_DISPX_CTRL1(chan));
 	reg &= ~SCALER6_DISPX_CTRL1_CSC_EN;
-	if (gamma)
+	if (gamma || ctm)
 		reg |= SCALER6_DISPX_CTRL1_CSC_EN;
 	HVS_WRITE(SCALER6_DISPX_CTRL1(chan), reg);
+}
+
+static void vc4_hvs_update_colour(struct vc4_hvs *hvs, struct drm_crtc *crtc)
+{
+	struct drm_crtc_state *state = crtc->state;
+	unsigned int chan = to_vc4_crtc_state(state)->assigned_channel;
+	const struct drm_color_ctm *ctm = state->ctm ? state->ctm->data : NULL;
+
+	switch (hvs->vc4->gen) {
+	case VC4_GEN_6_D:
+		if (state->gamma_lut)
+			vc6_hvs_update_gamma_lut(crtc);
+		if (ctm)
+			vc6d_hvs_load_ctm(hvs, chan, ctm);
+		vc6d_hvs_enable_colour(hvs, chan, state->gamma_lut, ctm);
+		break;
+
+	default:
+		break;
+	}
 }
 
 static void vc4_hvs_irq_enable_eof(struct vc4_hvs *hvs,
@@ -1244,10 +1304,7 @@ static int vc6_hvs_init_channel(struct vc4_hvs *hvs, struct drm_crtc *crtc,
 		  VC4_SET_FIELD(vdisplay - 1,
 				SCALER6_DISPX_CTRL0_LINES));
 
-	if (vc4->gen == VC4_GEN_6_D) {
-		vc6_hvs_lut_load(crtc);
-		vc6d_hvs_enable_colour(hvs, chan, crtc->state->gamma_lut);
-	}
+	vc4_hvs_update_colour(hvs, crtc);
 
 	drm_dev_exit(idx);
 
@@ -1324,6 +1381,28 @@ void vc4_hvs_stop_channel(struct vc4_hvs *hvs, unsigned int chan)
 		__vc4_hvs_stop_channel(hvs, chan);
 }
 
+static int vc5_hvs_colour_atomic_check(struct vc4_dev *vc4,
+				       struct drm_crtc_state *crtc_state)
+{
+	/* 2 integer bits. */
+	u64 ctm_max = BIT_ULL(34) - 1;
+	unsigned int i;
+
+	if (crtc_state->ctm) {
+		struct drm_color_ctm *ctm = crtc_state->ctm->data;
+
+		for (i = 0; i < ARRAY_SIZE(ctm->matrix); i++)
+			if ((ctm->matrix[i] & ~BIT_ULL(63)) > ctm_max)
+				return -EINVAL;
+	}
+
+	/* GEN_6_D applies gamma before the matrix, rather than after. */
+	if (vc4->gen == VC4_GEN_6_D && crtc_state->gamma_lut && crtc_state->ctm)
+		return -EINVAL;
+
+	return 0;
+}
+
 int vc4_hvs_atomic_check(struct drm_crtc *crtc, struct drm_atomic_state *state)
 {
 	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
@@ -1345,6 +1424,13 @@ int vc4_hvs_atomic_check(struct drm_crtc *crtc, struct drm_atomic_state *state)
 	if (crtc_state->gamma_lut &&
 	    drm_color_lut_size(crtc_state->gamma_lut) != crtc->gamma_size)
 		return -EINVAL;
+
+	if (vc4->gen > VC4_GEN_4) {
+		int ret = vc5_hvs_colour_atomic_check(vc4, crtc_state);
+
+		if (ret)
+			return ret;
+	}
 
 	drm_atomic_crtc_state_for_each_plane_state(plane, plane_state, crtc_state) {
 		u32 plane_dlist_count = vc4_plane_dlist_size(plane_state);
@@ -1599,8 +1685,6 @@ void vc4_hvs_atomic_flush(struct drm_crtc *crtc,
 	}
 
 	if (crtc->state->color_mgmt_changed) {
-		WARN_ON_ONCE(vc4->gen > VC4_GEN_5 && vc4->gen < VC4_GEN_6_C);
-
 		if (vc4->gen == VC4_GEN_4) {
 			u32 dispbkgndx = HVS_READ(SCALER_DISPBKGNDX(channel));
 			if (crtc->state->gamma_lut) {
@@ -1626,10 +1710,7 @@ void vc4_hvs_atomic_flush(struct drm_crtc *crtc,
 			}
 			HVS_WRITE(SCALER_DISPBKGNDX(channel), dispbkgndx);
 		} else {
-			if (crtc->state->gamma_lut)
-				vc6_hvs_update_gamma_lut(crtc);
-			vc6d_hvs_enable_colour(hvs, channel,
-					       crtc->state->gamma_lut);
+			vc4_hvs_update_colour(hvs, crtc);
 		}
 	}
 

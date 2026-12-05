@@ -766,6 +766,24 @@
 # define SCALER6D_DITHERGAMMA_GAMMA(chan)	BIT(7 + chan * 8)
 # define SCALER6D_DITHERGAMMA_CSC(chan)		BIT(6 + chan * 8)
 
+#define SCALER6D_DISPX_CSC(x)			(0x00000400 + (x) * 0x40)
+#define SCALER6D_DISPX_CSC_MAT0(x, row)		(SCALER6D_DISPX_CSC(x) + (row) * 0x10)
+# define SCALER6D_CSC_MAT0_OFFS_MASK		VC4_MASK(28, 16)
+# define SCALER6D_CSC_MAT0_OFFS_SHIFT		16
+# define SCALER6D_CSC_MAT0_RY_MASK		VC4_MASK(15, 0)
+# define SCALER6D_CSC_MAT0_RY_SHIFT		0
+#define SCALER6D_DISPX_CSC_MAT1(x, row)		(SCALER6D_DISPX_CSC(x) + (row) * 0x10 + 0x4)
+# define SCALER6D_CSC_MAT1_GU_MASK		VC4_MASK(31, 16)
+# define SCALER6D_CSC_MAT1_GU_SHIFT		16
+# define SCALER6D_CSC_MAT1_BV_MASK		VC4_MASK(15, 0)
+# define SCALER6D_CSC_MAT1_BV_SHIFT		0
+#define SCALER6D_DISPX_CSC_CLAMP(x, row)	(SCALER6D_DISPX_CSC(x) + (row) * 0x10 + 0x8)
+# define SCALER6D_CSC_CLAMP_HIGH_MASK		VC4_MASK(31, 20)
+# define SCALER6D_CSC_CLAMP_HIGH_SHIFT		20
+# define SCALER6D_CSC_CLAMP_LOW_MASK		VC4_MASK(15, 4)
+# define SCALER6D_CSC_CLAMP_LOW_SHIFT		4
+#define SCALER6D_DISPX_CSC_CFG(x)		(SCALER6D_DISPX_CSC(x) + 0xc)
+
 /* Gamma PWL for each channel. 16 points for each of 4 colour channels (alpha
  * only on channel 2). 8 bytes per entry, offsets first, then gradient:
  *   Y = GRAD * X + C
