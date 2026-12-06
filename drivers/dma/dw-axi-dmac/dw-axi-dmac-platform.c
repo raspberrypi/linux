@@ -873,10 +873,12 @@ static int dw_axi_dma_set_hw_desc(struct axi_dma_chan *chan,
 
 	hw_desc->len = len;
 
-	if (burst_len && (chan->config.src_maxburst > burst_len))
+	if (chan->chip->dw->hdata->restrict_axi_burst_len &&
+	    chan->config.src_maxburst > chan->chip->dw->hdata->axi_rw_burst_len[chan->id])
 		dev_warn_ratelimited(chan2dev(chan),
 				     "%s: requested source burst length %u exceeds supported burst length %u - data may be lost\n",
-				     axi_chan_name(chan), chan->config.src_maxburst, burst_len);
+				     axi_chan_name(chan), chan->config.src_maxburst,
+				     chan->chip->dw->hdata->axi_rw_burst_len[chan->id]);
 
 	return 0;
 }
