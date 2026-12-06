@@ -4129,7 +4129,6 @@ static int dwc2_hsotg_ep_enable(struct usb_ep *ep,
 			mask |= DIEPMSK_NAKMSK;
 			dwc2_writel(hsotg, mask, DIEPMSK);
 		} else {
-			epctrl |= DXEPCTL_SNAK;
 			mask = dwc2_readl(hsotg, DOEPMSK);
 			mask |= DOEPMSK_OUTTKNEPDISMSK;
 			dwc2_writel(hsotg, mask, DOEPMSK);
@@ -4154,6 +4153,14 @@ static int dwc2_hsotg_ep_enable(struct usb_ep *ep,
 		epctrl |= DXEPCTL_EPTYPE_CONTROL;
 		break;
 	}
+
+	/*
+	 * NAK OUT tokens until dwc2_hsotg_start_req() arms a transfer and
+	 * clears it, so the core does not accept a packet with no buffer
+	 * to receive it.
+	 */
+	if (!dir_in)
+		epctrl |= DXEPCTL_SNAK;
 
 	/*
 	 * if the hardware has dedicated fifos, we must give each IN EP
