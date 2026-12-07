@@ -2473,6 +2473,14 @@ static int try_ctrl_sps(struct v4l2_ctrl *ctrl)
 	const unsigned int max_tb_log2_size_y = min_tb_log2_size_y +
 			sps->log2_diff_max_min_luma_transform_block_size;
 
+	/*
+	 * A zero width is the "not set" SPS that the control starts with (see
+	 * is_sps_set()), and decoding refuses to start with it. Accept it so
+	 * that the default value can be tried and set.
+	 */
+	if (!is_sps_set(sps))
+		return 0;
+
 	if (sps->chroma_format_idc != 1) {
 		hevc_d_dbg(1, &dev->v4l2_dev,
 			   "Chroma format (%d) unsupported\n",
