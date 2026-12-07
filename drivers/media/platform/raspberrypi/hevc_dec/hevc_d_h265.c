@@ -1770,6 +1770,15 @@ static int hevc_d_h265_setup(struct hevc_d_ctx *ctx, struct hevc_d_run *run)
 			goto fail;
 		}
 
+		/*
+		 * Checked here rather than in try_ctrl, as the slice params
+		 * control starts with a zero bit_size.
+		 */
+		if (!sh->bit_size) {
+			hevc_d_dbg(1, &dev->v4l2_dev, "Slice %u: bit size zero\n", i);
+			goto fail;
+		}
+
 		if (old_bits && sh->bit_size <= 8 * (u64)sh->data_byte_offset) {
 			hevc_d_dbg(1, &dev->v4l2_dev,
 				   "data_byte_offset %u * 8 >= bits %u\n",
@@ -2632,11 +2641,6 @@ static int try_ctrl_slice_params(struct v4l2_ctrl *ctrl)
 	}
 
 	for (i = 0; i != ctrl->new_elems; ++i, ++sh) {
-		if (!sh->bit_size) {
-			hevc_d_dbg(1, &dev->v4l2_dev, "Slice %u: bit size zero\n", i);
-			return -EINVAL;
-		}
-
 		if (sh->slice_type != HEVC_SLICE_B &&
 		    sh->slice_type != HEVC_SLICE_P &&
 		    sh->slice_type != HEVC_SLICE_I) {
