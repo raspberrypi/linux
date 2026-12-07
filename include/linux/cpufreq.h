@@ -145,6 +145,9 @@ struct cpufreq_policy {
 	/* Per policy boost supported flag. */
 	bool			boost_supported;
 
+	/* Force passing target frequency to the driver. */
+	bool			force_target;
+
 	/* The policy has been suspended. */
 	bool			suspended;
 
