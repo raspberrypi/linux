@@ -1815,6 +1815,8 @@ static inline bool is_replayable_error(int error)
 #define FIND_WR_ANY         0
 #define FIND_WR_FSUID_ONLY  1
 #define FIND_WR_WITH_DELETE 2
+#define FIND_WR_NO_DIRECT   4
+#define FIND_WR_NO_REOPEN   8
 
 #define   MID_FREE 0
 #define   MID_REQUEST_ALLOCATED 1

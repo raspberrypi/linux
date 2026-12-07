@@ -379,18 +379,15 @@ static void virtio_dev_remove(struct device *_d)
 	of_node_put(dev->dev.of_node);
 }
 
-static void virtio_dev_shutdown(struct device *_d)
+/**
+ * virtio_device_shutdown - break and reset a device on shutdown
+ * @dev: the device
+ *
+ * Drivers with their own .shutdown method should quiesce their activity and
+ * then call this to stop the device the way the generic shutdown path does.
+ */
+void virtio_device_shutdown(struct virtio_device *dev)
 {
-	struct virtio_device *dev = dev_to_virtio(_d);
-	struct virtio_driver *drv = drv_to_virtio(dev->dev.driver);
-
-	/*
-	 * Stop accesses to or from the device.
-	 * We only need to do it if there's a driver - no accesses otherwise.
-	 */
-	if (!drv)
-		return;
-
 	/*
 	 * Some devices get wedged if you kick them after they are
 	 * reset. Mark all vqs as broken to make sure we don't.
@@ -405,6 +402,28 @@ static void virtio_dev_shutdown(struct device *_d)
 	 * Some devices get wedged if this happens, so reset to make sure it does not.
 	 */
 	dev->config->reset(dev);
+}
+EXPORT_SYMBOL_GPL(virtio_device_shutdown);
+
+static void virtio_dev_shutdown(struct device *_d)
+{
+	struct virtio_device *dev = dev_to_virtio(_d);
+	struct virtio_driver *drv = drv_to_virtio(dev->dev.driver);
+
+	/*
+	 * Stop accesses to or from the device.
+	 * We only need to do it if there's a driver - no accesses otherwise.
+	 */
+	if (!drv)
+		return;
+
+	/* If the driver has its own shutdown method, use that. */
+	if (drv->shutdown) {
+		drv->shutdown(dev);
+		return;
+	}
+
+	virtio_device_shutdown(dev);
 }
 
 static const struct bus_type virtio_bus = {
