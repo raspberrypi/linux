@@ -2097,6 +2097,7 @@ int zap_huge_pmd(struct mmu_gather *tlb, struct vm_area_struct *vma,
 {
 	pmd_t orig_pmd;
 	spinlock_t *ptl;
+	bool flush_early;
 
 	tlb_change_page_size(tlb, HPAGE_PMD_SIZE);
 
@@ -2113,9 +2114,18 @@ int zap_huge_pmd(struct mmu_gather *tlb, struct vm_area_struct *vma,
 						tlb->fullmm);
 	arch_check_zapped_pmd(vma, orig_pmd);
 	tlb_remove_pmd_tlb_entry(tlb, pmd, addr);
+	/*
+	 * Flush under the PMD lock if stale TLB entries could still be
+	 * used to write to a file mapping that supports writeback.
+	 */
+	flush_early = tlb_can_delay_rmap() && !tlb->fullmm && vma->vm_file &&
+		      pmd_present(orig_pmd) && pmd_dirty(orig_pmd) &&
+		      mapping_can_writeback(vma->vm_file->f_mapping);
 	if (vma_is_special_huge(vma)) {
 		if (arch_needs_pgtable_deposit())
 			zap_deposited_table(tlb->mm, pmd);
+		if (flush_early && vma_is_fsdax(vma))
+			tlb_flush_mmu_tlbonly(tlb);
 		spin_unlock(ptl);
 	} else if (is_huge_zero_pmd(orig_pmd)) {
 		zap_deposited_table(tlb->mm, pmd);
@@ -2123,6 +2133,7 @@ int zap_huge_pmd(struct mmu_gather *tlb, struct vm_area_struct *vma,
 	} else {
 		struct folio *folio = NULL;
 		int flush_needed = 1;
+		bool force_flush = false;
 
 		if (pmd_present(orig_pmd)) {
 			struct page *page = pmd_page(orig_pmd);
@@ -2140,6 +2151,7 @@ int zap_huge_pmd(struct mmu_gather *tlb, struct vm_area_struct *vma,
 			WARN_ONCE(1, "Non present huge pmd without pmd migration enabled!");
 
 		if (folio_test_anon(folio)) {
+			flush_early = false;
 			zap_deposited_table(tlb->mm, pmd);
 			add_mm_counter(tlb->mm, MM_ANONPAGES, -HPAGE_PMD_NR);
 		} else {
@@ -2157,12 +2169,19 @@ int zap_huge_pmd(struct mmu_gather *tlb, struct vm_area_struct *vma,
 		 * transferring young+dirty to the folio.
 		 */
 		if (flush_needed) {
+			if (flush_early) {
+				force_flush = __tlb_remove_page_size(tlb, &folio->page,
+								     false, HPAGE_PMD_SIZE);
+				tlb_flush_mmu_tlbonly(tlb);
+			}
 			folio_remove_rmap_pmd(folio, &folio->page, vma);
 			WARN_ON_ONCE(folio_mapcount(folio) < 0);
 		}
 
 		spin_unlock(ptl);
-		if (flush_needed)
+		if (force_flush)
+			tlb_flush_mmu(tlb);
+		else if (flush_needed && !flush_early)
 			tlb_remove_page_size(tlb, &folio->page, HPAGE_PMD_SIZE);
 	}
 	return 1;
