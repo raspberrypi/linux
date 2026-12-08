@@ -53,6 +53,17 @@
 		};
 	};
 
+	fragment@4 {
+		target-path = "/";
+		__dormant__ {
+			dacplusdsp-codec {
+				#sound-dai-cells = <0>;
+				compatible = "hifiberry,dacplusdsp";
+				status = "okay";
+			};
+		};
+	};
+
 	__overrides__ {
 		24db_digital_gain =
 			<&hifiberry_dacplus>,"hifiberry,24db_digital_gain?";
@@ -63,5 +74,7 @@
 		leds_off = <&hifiberry_dacplus>,"hifiberry-dacplus,leds_off?";
 		mute_ext_ctl = <&hifiberry_dacplus>,"hifiberry-dacplus,mute_ext_ctl:0";
 		auto_mute = <&hifiberry_dacplus>,"hifiberry-dacplus,auto_mute?";
+		dsp_capture = <0>,"+4",
+			<&hifiberry_dacplus>,"hifiberry-dacplus,dsp_capture?";
 	};
 };
