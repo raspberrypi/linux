@@ -2344,6 +2344,8 @@ int zap_huge_pmd(struct mmu_gather *tlb, struct vm_area_struct *vma,
 	} else {
 		struct folio *folio = NULL;
 		int flush_needed = 1;
+		bool delay_rmap = false;
+		bool force_flush = false;
 
 		if (pmd_present(orig_pmd)) {
 			struct page *page = pmd_page(orig_pmd);
@@ -2373,11 +2375,26 @@ int zap_huge_pmd(struct mmu_gather *tlb, struct vm_area_struct *vma,
 			 * Use flush_needed to indicate whether the PMD entry
 			 * is present, instead of checking pmd_present() again.
 			 */
-			if (flush_needed && pmd_dirty(orig_pmd))
+			if (flush_needed && pmd_dirty(orig_pmd)) {
 				folio_mark_dirty(folio);
+				/*
+				 * Remove rmap after the TLB flush if stale TLB entries
+				 * could still be used to write to a mapping that
+				 * supports writeback.
+				 */
+				if (!tlb->fullmm && vma->vm_file &&
+				    mapping_can_writeback(vma->vm_file->f_mapping))
+					delay_rmap = tlb_can_delay_rmap();
+			}
 			if (flush_needed && pmd_young(orig_pmd) &&
 			    likely(vma_has_recency(vma)))
 				folio_mark_accessed(folio);
+		}
+
+		if (delay_rmap) {
+			force_flush = __tlb_remove_page_size(tlb, &folio->page,
+							     false, HPAGE_PMD_SIZE);
+			tlb_flush_mmu_tlbonly(tlb);
 		}
 
 		/*
@@ -2390,7 +2407,9 @@ int zap_huge_pmd(struct mmu_gather *tlb, struct vm_area_struct *vma,
 		}
 
 		spin_unlock(ptl);
-		if (flush_needed)
+		if (force_flush)
+			tlb_flush_mmu(tlb);
+		else if (flush_needed && !delay_rmap)
 			tlb_remove_page_size(tlb, &folio->page, HPAGE_PMD_SIZE);
 	}
 	return 1;
