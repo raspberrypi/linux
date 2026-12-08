@@ -87,6 +87,10 @@
 
 #define BRCMF_ND_INFO_TIMEOUT		msecs_to_jiffies(2000)
 
+/* Temporary connection debugging - not for release */
+#define BSSID_DBG(ifp, fmt, ...) \
+	wiphy_info((ifp)->drvr->wiphy, "bssid-dbg: " fmt, ##__VA_ARGS__)
+
 #define BRCMF_PS_MAX_TIMEOUT_MS		2000
 
 /* Dump obss definitions */
@@ -2572,6 +2576,10 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	else
 		eth_zero_addr(profile->req_bssid);
 
+	BSSID_DBG(ifp, "connect: ssid \"%.*s\" bssid %pM profile %pM state 0x%lx\n",
+		  (int)sme->ssid_len, sme->ssid, profile->req_bssid,
+		  profile->bssid, ifp->vif->sme_state);
+
 	set_bit(BRCMF_VIF_STATUS_CONNECTING, &ifp->vif->sme_state);
 
 	if (chan) {
@@ -2769,6 +2777,8 @@ brcmf_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 	s32 err = 0;
 
 	brcmf_dbg(TRACE, "Enter. Reason code = %d\n", reason_code);
+	BSSID_DBG(ifp, "disconnect: reason %u profile %pM state 0x%lx\n",
+		  reason_code, profile->bssid, ifp->vif->sme_state);
 	if (!check_vif_up(ifp->vif))
 		return -EIO;
 
@@ -6413,6 +6423,14 @@ void brcmf_cfg80211_free_netdev(struct net_device *ndev)
 		brcmf_free_vif(vif);
 }
 
+static void brcmf_bssid_dbg_event(struct brcmf_if *ifp, const char *what,
+				  const struct brcmf_event_msg *e)
+{
+	BSSID_DBG(ifp, "%s: event %s status %u reason %u flags 0x%x addr %pM state 0x%lx\n",
+		  what, brcmf_fweh_event_name(e->event_code), e->status,
+		  e->reason, e->flags, e->addr, ifp->vif->sme_state);
+}
+
 static bool brcmf_is_linkup(struct brcmf_cfg80211_vif *vif,
 			    const struct brcmf_event_msg *e)
 {
@@ -6829,6 +6847,9 @@ brcmf_bss_connect_done(struct brcmf_cfg80211_info *cfg,
 		 */
 		conn_params.links[0].bssid = completed ? profile->bssid :
 							 profile->req_bssid;
+		if (!completed)
+			BSSID_DBG(ifp, "connect failed: reporting %pM profile %pM\n",
+				  profile->req_bssid, profile->bssid);
 		conn_params.req_ie = conn_info->req_ie;
 		conn_params.req_ie_len = conn_info->req_ie_len;
 		conn_params.resp_ie = conn_info->resp_ie;
@@ -7060,6 +7081,7 @@ brcmf_notify_connect_status(struct brcmf_if *ifp,
 	if (brcmf_is_apmode(ifp->vif)) {
 		err = brcmf_notify_connect_status_ap(cfg, ndev, e, data);
 	} else if (brcmf_is_linkup(ifp->vif, e)) {
+		brcmf_bssid_dbg_event(ifp, "link up", e);
 		brcmf_dbg(CONN, "Linkup\n");
 		if (brcmf_is_ibssmode(ifp->vif)) {
 			brcmf_inform_ibss(cfg, ndev, e->addr);
@@ -7074,6 +7096,7 @@ brcmf_notify_connect_status(struct brcmf_if *ifp,
 			brcmf_bss_connect_done(cfg, ndev, e, true);
 		brcmf_net_setcarrier(ifp, true);
 	} else if (brcmf_is_linkdown(ifp->vif, e)) {
+		brcmf_bssid_dbg_event(ifp, "link down", e);
 		brcmf_dbg(CONN, "Linkdown\n");
 		if (e->event_code == BRCMF_E_LINK)
 			complete(&ifp->vif->link_down);
@@ -7117,6 +7140,7 @@ brcmf_notify_connect_status(struct brcmf_if *ifp,
 			brcmf_net_setcarrier(ifp, false);
 		}
 	} else if (brcmf_is_nonetwork(cfg, e)) {
+		brcmf_bssid_dbg_event(ifp, "no network", e);
 		if (brcmf_is_ibssmode(ifp->vif))
 			clear_bit(BRCMF_VIF_STATUS_CONNECTING,
 				  &ifp->vif->sme_state);
