@@ -2043,6 +2043,12 @@ Params: 24db_digital_gain       Allow gain to be applied via the PCM512x codec
         mute_ext_ctl            The amplifier's HW mute control is enabled
                                 in ALSA mixer and set to <val>.
                                 Will be overwritten by ALSA user settings.
+        dsp_capture             Add a capture device for audio sent back to
+                                the Pi by a HiFiBerry DSP add-on on the I2S
+                                data-in line (GPIO20), e.g. its S/PDIF
+                                input. The DSP program must route the audio
+                                to that serial output; capture runs at the
+                                playback sample rate.
 
 
 Name:   hifiberry-amp3
