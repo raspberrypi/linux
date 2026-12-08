@@ -177,8 +177,12 @@ static bool vc4_crtc_get_scanout_position(struct drm_crtc *crtc,
 	if (fifo_lines > 0)
 		ret = true;
 
-	/* HVS more than fifo_lines into frame for compositing? */
-	if (*vpos > fifo_lines) {
+	/*
+	 * HVS more than fifo_lines into frame for compositing? The HVS parks
+	 * at fifo_lines + 1 a few microseconds after the start of vblank, so
+	 * this can't tell a late vblank irq from active scanout.
+	 */
+	if (!in_vblank_irq && *vpos > fifo_lines) {
 		/*
 		 * We are in active scanout and can get some meaningful results
 		 * from HVS. The actual PV scanout can not trail behind more
