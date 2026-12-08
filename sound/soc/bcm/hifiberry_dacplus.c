@@ -59,6 +59,7 @@ static bool auto_mute;
 static int mute_ext_ctl;
 static int mute_ext;
 static bool tas_device;
+static bool dsp_capture;
 static struct gpio_desc *snd_mute_gpio;
 static struct gpio_desc *snd_reset_gpio;
 static struct snd_soc_card snd_rpi_hifiberry_dacplus;
@@ -335,6 +336,10 @@ static int snd_rpi_hifiberry_dacplus_startup(
 		}
 	}
 
+	/* a capture stream (dsp_capture) must not drive the LEDs or the HW mute */
+	if (substream->stream != SNDRV_PCM_STREAM_PLAYBACK)
+		return 0;
+
 	if (auto_mute)
 		gpiod_set_value_cansleep(snd_mute_gpio, 0);
 	if (leds_off)
@@ -348,6 +353,9 @@ static void snd_rpi_hifiberry_dacplus_shutdown(
 {
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_soc_component *component = snd_soc_rtd_to_codec(rtd, 0)->component;
+
+	if (substream->stream != SNDRV_PCM_STREAM_PLAYBACK)
+		return;
 
 	snd_soc_component_update_bits(component, PCM512x_GPIO_CONTROL_1, 0x08, 0x00);
 	if (auto_mute)
@@ -365,6 +373,17 @@ SND_SOC_DAILINK_DEFS(rpi_hifiberry_dacplus,
 	DAILINK_COMP_ARRAY(COMP_CPU("bcm2708-i2s.0")),
 	DAILINK_COMP_ARRAY(COMP_CODEC("pcm512x.1-004d", "pcm512x-hifi")),
 	DAILINK_COMP_ARRAY(COMP_PLATFORM("bcm2708-i2s.0")));
+
+/*
+ * Optional capture path (dsp_capture): a HiFiBerry DSP add-on between the Pi and the
+ * card can send audio back to the Pi on the I2S data-in line (e.g. its S/PDIF input).
+ * The dacplusdsp dummy codec provides the capture DAI; the PCM512x stays codec 0 and
+ * keeps handling playback, clocking and controls.
+ */
+static struct snd_soc_dai_link_component rpi_hifiberry_dacplus_dsp_codecs[] = {
+	COMP_CODEC("pcm512x.1-004d", "pcm512x-hifi"),
+	COMP_CODEC("dacplusdsp-codec", "dacplusdsp-hifi"),
+};
 
 static struct snd_soc_dai_link snd_rpi_hifiberry_dacplus_dai[] = {
 {
@@ -492,6 +511,12 @@ static int snd_rpi_hifiberry_dacplus_probe(struct platform_device *pdev)
 						"hifiberry-dacplus,leds_off");
 		auto_mute = of_property_read_bool(pdev->dev.of_node,
 						"hifiberry-dacplus,auto_mute");
+		dsp_capture = of_property_read_bool(pdev->dev.of_node,
+						"hifiberry-dacplus,dsp_capture");
+		if (dsp_capture) {
+			dai->codecs = rpi_hifiberry_dacplus_dsp_codecs;
+			dai->num_codecs = ARRAY_SIZE(rpi_hifiberry_dacplus_dsp_codecs);
+		}
 
 		/*
 		 * check for HW MUTE as defined in DT-overlay
