@@ -2686,17 +2686,29 @@ brcmf_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 	struct brcmf_cfg80211_profile *profile = &ifp->vif->profile;
 	struct brcmf_pub *drvr = cfg->pub;
 	struct brcmf_scb_val_le scbval;
+	bool linked;
 	s32 err = 0;
 
 	brcmf_dbg(TRACE, "Enter. Reason code = %d\n", reason_code);
 	if (!check_vif_up(ifp->vif))
 		return -EIO;
 
-	clear_bit(BRCMF_VIF_STATUS_CONNECTED, &ifp->vif->sme_state);
+	/*
+	 * If the firmware has a link it will report the link going down
+	 * after the disassociation. Wait for that event, otherwise it can be
+	 * handled after the next connect request and be taken for a failure
+	 * of that attempt.
+	 */
+	linked = test_and_clear_bit(BRCMF_VIF_STATUS_CONNECTED,
+				    &ifp->vif->sme_state);
+	linked |= test_and_clear_bit(BRCMF_VIF_STATUS_ASSOC_SUCCESS,
+				     &ifp->vif->sme_state);
 	clear_bit(BRCMF_VIF_STATUS_CONNECTING, &ifp->vif->sme_state);
 	clear_bit(BRCMF_VIF_STATUS_EAP_SUCCESS, &ifp->vif->sme_state);
-	clear_bit(BRCMF_VIF_STATUS_ASSOC_SUCCESS, &ifp->vif->sme_state);
 	cfg80211_disconnected(ndev, reason_code, NULL, 0, true, GFP_KERNEL);
+
+	if (linked)
+		reinit_completion(&ifp->vif->link_down);
 
 	memcpy(&scbval.ea, &profile->bssid, ETH_ALEN);
 	scbval.val = cpu_to_le32(reason_code);
@@ -2704,6 +2716,10 @@ brcmf_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 				     &scbval, sizeof(scbval));
 	if (err)
 		bphy_err(drvr, "error (%d)\n", err);
+	else if (linked &&
+		 !wait_for_completion_timeout(&ifp->vif->link_down,
+					      BRCMF_LINK_DOWN_TIMEOUT))
+		brcmf_dbg(CONN, "no link down event after disassociation\n");
 
 	brcmf_dbg(TRACE, "Exit\n");
 	return err;
@@ -6251,6 +6267,7 @@ struct brcmf_cfg80211_vif *brcmf_alloc_vif(struct brcmf_cfg80211_info *cfg,
 	vif->wdev.wiphy = cfg->wiphy;
 	vif->wdev.iftype = type;
 	init_completion(&vif->mgmt_tx);
+	init_completion(&vif->link_down);
 
 	brcmf_init_prof(&vif->profile);
 
@@ -6933,6 +6950,8 @@ brcmf_notify_connect_status(struct brcmf_if *ifp,
 		brcmf_net_setcarrier(ifp, true);
 	} else if (brcmf_is_linkdown(ifp->vif, e)) {
 		brcmf_dbg(CONN, "Linkdown\n");
+		if (e->event_code == BRCMF_E_LINK)
+			complete(&ifp->vif->link_down);
 		if (!brcmf_is_ibssmode(ifp->vif) &&
 		    (test_bit(BRCMF_VIF_STATUS_CONNECTED,
 			      &ifp->vif->sme_state) ||
