@@ -5116,7 +5116,7 @@ static int btrfs_ioctl_subvol_sync(struct btrfs_fs_info *fs_info, void __user *a
 	struct btrfs_ioctl_subvol_wait args = { 0 };
 	signed long sched_ret;
 	int refs;
-	u64 root_flags;
+	u64 root_flags = 0;
 	bool wait_for_deletion = false;
 	bool found = false;
 
