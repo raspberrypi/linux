@@ -2728,9 +2728,16 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 
 	brcmf_set_join_pref(ifp, &sme->bss_select);
 
+	BSSID_DBG(ifp, "connect: auth_type %d wpa_versions 0x%x akm %08x (of %d) fwsup %d ft %d prev %pM chanspec 0x%04x\n",
+		  sme->auth_type, sme->crypto.wpa_versions,
+		  sme->crypto.n_akm_suites ? sme->crypto.akm_suites[0] : 0,
+		  sme->crypto.n_akm_suites, profile->use_fwsup,
+		  profile->is_ft, sme->prev_bssid, chanspec);
+
 	err  = brcmf_fil_bsscfg_data_set(ifp, "join", ext_join_params,
 					 join_params_size);
 	kfree(ext_join_params);
+	BSSID_DBG(ifp, "connect: join returned %d\n", err);
 	if (!err)
 		/* This is it. join command worked, we are done */
 		goto done;
@@ -2754,6 +2761,7 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	}
 	err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_SSID,
 				     &join_params, join_params_size);
+	BSSID_DBG(ifp, "connect: SET_SSID fallback returned %d\n", err);
 	if (err)
 		bphy_err(drvr, "BRCMF_C_SET_SSID failed (%d)\n", err);
 
@@ -2779,6 +2787,15 @@ brcmf_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 	brcmf_dbg(TRACE, "Enter. Reason code = %d\n", reason_code);
 	BSSID_DBG(ifp, "disconnect: reason %u profile %pM state 0x%lx\n",
 		  reason_code, profile->bssid, ifp->vif->sme_state);
+	if (test_bit(BRCMF_VIF_STATUS_CONNECTING, &ifp->vif->sme_state)) {
+		u8 fw_bssid[ETH_ALEN] = {};
+		s32 ret;
+
+		ret = brcmf_fil_cmd_data_get(ifp, BRCMF_C_GET_BSSID, fw_bssid,
+					     ETH_ALEN);
+		BSSID_DBG(ifp, "disconnect while connecting: firmware bssid %pM (err %d)\n",
+			  fw_bssid, ret);
+	}
 	if (!check_vif_up(ifp->vif))
 		return -EIO;
 
@@ -6431,6 +6448,13 @@ static void brcmf_bssid_dbg_event(struct brcmf_if *ifp, const char *what,
 		  e->reason, e->flags, e->addr, ifp->vif->sme_state);
 }
 
+static s32 brcmf_bssid_dbg_notify(struct brcmf_if *ifp,
+				  const struct brcmf_event_msg *e, void *data)
+{
+	brcmf_bssid_dbg_event(ifp, "fw", e);
+	return 0;
+}
+
 static bool brcmf_is_linkup(struct brcmf_cfg80211_vif *vif,
 			    const struct brcmf_event_msg *e)
 {
@@ -7122,7 +7146,12 @@ brcmf_notify_connect_status(struct brcmf_if *ifp,
 					brcmf_dbg(CONN, "roam to %pM failed, event %u reason %u\n",
 						  e->addr, e->event_code,
 						  e->reason);
+					BSSID_DBG(ifp, "roam to %pM refused by target, failing attempt\n",
+						  e->addr);
 					brcmf_fail_roam_attempt(ifp, e);
+				} else {
+					BSSID_DBG(ifp, "link down ignored: not from %pM\n",
+						  profile->bssid);
 				}
 				return err;
 			}
@@ -7147,7 +7176,10 @@ brcmf_notify_connect_status(struct brcmf_if *ifp,
 		else
 			brcmf_bss_connect_done(cfg, ndev, e, false);
 	} else if (e->event_code == BRCMF_E_AUTH) {
+		brcmf_bssid_dbg_event(ifp, "auth", e);
 		brcmf_handle_auth_event(ifp, cfg, ndev, e, data);
+	} else {
+		brcmf_bssid_dbg_event(ifp, "other", e);
 	}
 
 	return err;
@@ -7161,6 +7193,7 @@ brcmf_notify_roaming_status(struct brcmf_if *ifp,
 	u32 event = e->event_code;
 	u32 status = e->status;
 
+	brcmf_bssid_dbg_event(ifp, "roam", e);
 	if (event == BRCMF_E_ROAM && status == BRCMF_E_STATUS_SUCCESS) {
 		if (test_bit(BRCMF_VIF_STATUS_CONNECTED,
 			     &ifp->vif->sme_state)) {
@@ -7347,6 +7380,12 @@ static void brcmf_register_event_handlers(struct brcmf_cfg80211_info *cfg)
 			    brcmf_notify_connect_status);
 	brcmf_fweh_register(cfg->pub, BRCMF_E_RSSI, brcmf_notify_rssi);
 	brcmf_fweh_register(cfg->pub, BRCMF_E_JOIN_START, brcmf_notify_start_auth);
+	/* Temporary: enable and log join/assoc progress events */
+	brcmf_fweh_register(cfg->pub, BRCMF_E_JOIN, brcmf_bssid_dbg_notify);
+	brcmf_fweh_register(cfg->pub, BRCMF_E_ASSOC, brcmf_bssid_dbg_notify);
+	brcmf_fweh_register(cfg->pub, BRCMF_E_REASSOC, brcmf_bssid_dbg_notify);
+	brcmf_fweh_register(cfg->pub, BRCMF_E_DISASSOC, brcmf_bssid_dbg_notify);
+	brcmf_fweh_register(cfg->pub, BRCMF_E_ROAM_PREP, brcmf_bssid_dbg_notify);
 
 	brcmf_fwvid_register_event_handlers(cfg->pub);
 }
