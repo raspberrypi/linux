@@ -1986,6 +1986,7 @@ err_dev:
 static int vhost_scsi_set_features(struct vhost_scsi *vs, u64 features)
 {
 	struct vhost_virtqueue *vq;
+	u64 old_features;
 	int i;
 
 	if (features & ~VHOST_SCSI_FEATURES)
@@ -1996,6 +1997,14 @@ static int vhost_scsi_set_features(struct vhost_scsi *vs, u64 features)
 	    !vhost_log_access_ok(&vs->dev)) {
 		mutex_unlock(&vs->dev.mutex);
 		return -EFAULT;
+	}
+
+	old_features = vs->vqs[0].vq.acked_features;
+	if (vs->vs_tpg &&
+	    ((features ^ old_features) &
+	     ~(1ULL << VHOST_F_LOG_ALL))) {
+		mutex_unlock(&vs->dev.mutex);
+		return -EBUSY;
 	}
 
 	for (i = 0; i < vs->dev.nvqs; i++) {
