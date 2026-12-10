@@ -814,6 +814,7 @@ static struct sk_buff *xsk_build_skb_zerocopy(struct xdp_sock *xs,
 			return ERR_PTR(err);
 
 		skb_reserve(skb, hr);
+		skb_reset_network_header(skb);
 	}
 
 	addr = desc->addr;
@@ -881,6 +882,7 @@ static struct sk_buff *xsk_build_skb(struct xdp_sock *xs,
 				goto free_err;
 
 			skb_reserve(skb, hr);
+			skb_reset_network_header(skb);
 			skb_put(skb, len);
 
 			err = skb_store_bits(skb, 0, buffer, len);
