@@ -1788,7 +1788,6 @@ static int pcm512x_resume(struct device *dev)
 }
 
 EXPORT_GPL_DEV_PM_OPS(pcm512x_pm_ops) = {
-	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
 	RUNTIME_PM_OPS(pcm512x_suspend, pcm512x_resume, NULL)
 };
 
