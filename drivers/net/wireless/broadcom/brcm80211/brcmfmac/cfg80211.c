@@ -2884,7 +2884,9 @@ brcmf_cfg80211_add_key(struct wiphy *wiphy, struct net_device *ndev,
 	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
 	struct brcmf_if *ifp = netdev_priv(ndev);
 	struct brcmf_pub *drvr = cfg->pub;
-	struct brcmf_wsec_key *key;
+	struct brcmf_wsec_key new_key;
+	struct brcmf_wsec_key *key = &new_key;
+	struct brcmf_wsec_key *slot;
 	s32 val;
 	s32 wsec;
 	s32 err;
@@ -2918,7 +2920,6 @@ brcmf_cfg80211_add_key(struct wiphy *wiphy, struct net_device *ndev,
 		ext_key = true;
 	}
 
-	key = &ifp->vif->profile.key[key_idx];
 	memset(key, 0, sizeof(*key));
 	if ((ext_key) && (!is_multicast_ether_addr(mac_addr)))
 		memcpy((char *)&key->ea, (void *)mac_addr, ETH_ALEN);
@@ -2977,7 +2978,35 @@ brcmf_cfg80211_add_key(struct wiphy *wiphy, struct net_device *ndev,
 		goto done;
 	}
 
-	err = send_key_to_dongle(ifp, key);
+	slot = &ifp->vif->profile.key[key_idx];
+
+	/*
+	 * Some firmware (e.g. 43436 9.88.4.121) keeps the receive replay
+	 * counters of the key already in a slot when new key data is
+	 * installed there, then rejects the new key's lower RSC with
+	 * BCME_REPLAY. A group key rekey reuses each index alternately, so
+	 * every second rekey fails. When a group key slot holds a different
+	 * key, clear it first so that the new key starts with fresh
+	 * counters. The old key at this index has not been used for a whole
+	 * rekey interval, so nothing is lost. A reinstall of the same key
+	 * must keep its counters, so leave that to the firmware.
+	 */
+	if (!ext_key && slot->algo != CRYPTO_ALGO_OFF &&
+	    (slot->algo != key->algo || slot->len != key->len ||
+	     memcmp(slot->data, key->data, key->len))) {
+		brcmf_dbg(CONN, "clearing key index (%d) before new key\n",
+			  key_idx);
+		memset(slot, 0, sizeof(*slot));
+		slot->index = key_idx;
+		slot->flags = BRCMF_PRIMARY_KEY;
+		err = send_key_to_dongle(ifp, slot);
+		if (err)
+			bphy_err(drvr, "clearing key index %d failed (%d)\n",
+				 key_idx, err);
+	}
+
+	*slot = new_key;
+	err = send_key_to_dongle(ifp, slot);
 	if (ext_key || err)
 		goto done;
 
