@@ -2381,15 +2381,83 @@ static void brcmf_set_join_pref(struct brcmf_if *ifp,
 }
 
 /*
+ * Copy an RSN IE to dst, leaving out its PMKID list. Returns the length of
+ * the copy, which is the length of the original if it has no PMKIDs.
+ */
+static u32 brcmf_copy_rsn_ie_without_pmkids(u8 *dst,
+					    const struct brcmf_tlv *rsn_ie)
+{
+	const u8 *ie = (const u8 *)rsn_ie;
+	u32 len = rsn_ie->len + TLV_HDR_LEN;
+	u32 offset, count, pmkids_end;
+	int i;
+
+	memcpy(dst, ie, len);
+
+	/* Skip the version, the group cipher and the two suite lists */
+	offset = TLV_HDR_LEN + WPA_IE_VERSION_LEN + WPA_IE_MIN_OUI_LEN;
+	for (i = 0; i < 2; i++) {
+		if (offset + WPA_IE_SUITE_COUNT_LEN > len)
+			return len;
+		count = get_unaligned_le16(ie + offset);
+		offset += WPA_IE_SUITE_COUNT_LEN + count * WPA_IE_MIN_OUI_LEN;
+	}
+
+	/* Skip the RSN capabilities */
+	offset += 2;
+	if (offset + WPA_IE_SUITE_COUNT_LEN > len)
+		return len;
+
+	count = get_unaligned_le16(ie + offset);
+	pmkids_end = offset + WPA_IE_SUITE_COUNT_LEN + count * WLAN_PMKID_LEN;
+	if (!count || pmkids_end > len)
+		return len;
+
+	/* Keep a zero count in case a group management cipher follows */
+	put_unaligned_le16(0, dst + offset);
+	memcpy(dst + offset + WPA_IE_SUITE_COUNT_LEN, ie + pmkids_end,
+	       len - pmkids_end);
+	len -= count * WLAN_PMKID_LEN;
+	dst[1] = len - TLV_HDR_LEN;
+
+	return len;
+}
+
+/*
+ * The firmware carries out a connect request made while associated as a
+ * roam. For a roam to an AP with a cached SAE PMKSA it builds the RSN IE of
+ * the reassociation request itself, and if the current association was made
+ * with a full SAE exchange that RSN IE has MFPC and MFPR clear. The "mfp"
+ * iovar can't be changed while associated, so the driver can't correct it.
+ * APs reject the request (status 31 or 40); the firmware may then fall back
+ * to a full SAE exchange, but reassociates with the stale PMKID and gets
+ * status 53. Roams that start with a full SAE exchange use the RSN IE from
+ * the supplicant and work, so ask for one of those instead.
+ */
+static bool brcmf_sae_roam_needs_full_sae(struct brcmf_if *ifp,
+					  struct cfg80211_connect_params *sme)
+{
+	return brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE_EXT) &&
+	       test_bit(BRCMF_VIF_STATUS_CONNECTED, &ifp->vif->sme_state) &&
+	       sme->crypto.n_akm_suites &&
+	       sme->crypto.akm_suites[0] == WLAN_AKM_SUITE_SAE &&
+	       !sme->crypto.sae_pwd &&
+	       sme->auth_type != NL80211_AUTHTYPE_SAE;
+}
+
+/*
  * For external SAE, pass the supplicant's RSNXE (or an empty one if it
  * didn't supply one) to the firmware along with the RSN IE. Otherwise
  * the firmware adds its own RSNXE to the (re)association request, which
  * can claim SAE H2E support when the supplicant authenticated using
  * hunting-and-pecking - an AP will reject that as a downgrade attack.
+ * When a full SAE exchange is forced, leave out the PMKIDs, which belong
+ * to the PMKSA that the exchange replaces.
  */
 static bool brcmf_set_sae_wpaie(struct brcmf_if *ifp,
 				struct cfg80211_connect_params *sme,
-				const struct brcmf_tlv *rsn_ie)
+				const struct brcmf_tlv *rsn_ie,
+				bool strip_pmkids)
 {
 	static const u8 empty_rsnx[] = { WLAN_EID_RSNX, 1, 0 };
 	u32 rsn_len = rsn_ie->len + TLV_HDR_LEN;
@@ -2414,7 +2482,10 @@ static bool brcmf_set_sae_wpaie(struct brcmf_if *ifp,
 	if (!buf)
 		return false;
 
-	memcpy(buf, rsn_ie, rsn_len);
+	if (strip_pmkids)
+		rsn_len = brcmf_copy_rsn_ie_without_pmkids(buf, rsn_ie);
+	else
+		memcpy(buf, rsn_ie, rsn_len);
 	memcpy(buf + rsn_len, rsnx, rsnx_len);
 	brcmf_fil_iovar_data_set(ifp, "wpaie", buf, rsn_len + rsnx_len);
 	kfree(buf);
@@ -2441,6 +2512,7 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	u16 chanspec;
 	s32 err = 0;
 	u32 ssid_len;
+	bool full_sae;
 
 	brcmf_dbg(TRACE, "Enter\n");
 	if (!check_vif_up(ifp->vif))
@@ -2456,6 +2528,12 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 
 	if (sme->bssid_hint)
 		sme->bssid = sme->bssid_hint;
+
+	full_sae = brcmf_sae_roam_needs_full_sae(ifp, sme);
+	if (full_sae) {
+		brcmf_dbg(CONN, "SAE roam: using a full SAE exchange\n");
+		sme->auth_type = NL80211_AUTHTYPE_SAE;
+	}
 
 	if (ifp->vif == cfg->p2p.bss_idx[P2PAPI_BSSCFG_PRIMARY].vif) {
 		/* A normal (non P2P) connection request setup. */
@@ -2476,7 +2554,8 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 				ie_len = rsn_ie->len + TLV_HDR_LEN;
 			}
 		}
-		if (wpa_ie || !rsn_ie || !brcmf_set_sae_wpaie(ifp, sme, rsn_ie))
+		if (wpa_ie || !rsn_ie ||
+		    !brcmf_set_sae_wpaie(ifp, sme, rsn_ie, full_sae))
 			brcmf_fil_iovar_data_set(ifp, "wpaie", ie, ie_len);
 	}
 
