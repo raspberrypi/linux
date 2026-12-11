@@ -4615,6 +4615,8 @@ brcmf_cfg80211_set_pmksa(struct wiphy *wiphy, struct net_device *ndev,
 
 	brcmf_dbg(CONN, "set_pmksa - PMK bssid: %pM =\n", pmksa->bssid);
 	brcmf_dbg(CONN, "%*ph\n", WLAN_PMKID_LEN, pmksa->pmkid);
+	BSSID_DBG(ifp, "set_pmksa: bssid %pM pmkid %*phN\n", pmksa->bssid,
+		  WLAN_PMKID_LEN, pmksa->pmkid);
 
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_PMKID_V3))
 		return brcmf_pmksa_v3_op(ifp, pmksa, true);
@@ -4659,6 +4661,7 @@ brcmf_cfg80211_del_pmksa(struct wiphy *wiphy, struct net_device *ndev,
 		return -EIO;
 
 	brcmf_dbg(CONN, "del_pmksa - PMK bssid = %pM\n", pmksa->bssid);
+	BSSID_DBG(ifp, "del_pmksa: bssid %pM\n", pmksa->bssid);
 
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_PMKID_V3))
 		return brcmf_pmksa_v3_op(ifp, pmksa, false);
@@ -4700,6 +4703,7 @@ brcmf_cfg80211_flush_pmksa(struct wiphy *wiphy, struct net_device *ndev)
 	brcmf_dbg(TRACE, "Enter\n");
 	if (!check_vif_up(ifp->vif))
 		return -EIO;
+	BSSID_DBG(ifp, "flush_pmksa\n");
 
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_PMKID_V3))
 		return brcmf_pmksa_v3_op(ifp, NULL, false);
@@ -6833,6 +6837,55 @@ done:
 	return err;
 }
 
+/* Temporary connection debugging - not for release */
+static void brcmf_bssid_dbg_rsne(struct brcmf_if *ifp, const char *what,
+				 const u8 *ies, u32 len)
+{
+	const u8 *rsne = ies ? cfg80211_find_ie(WLAN_EID_RSN, ies, len) : NULL;
+
+	if (rsne)
+		BSSID_DBG(ifp, "%s: assoc req RSNE %*phN\n", what,
+			  min_t(int, rsne[1] + 2, 64), rsne);
+	else
+		BSSID_DBG(ifp, "%s: assoc req has no RSNE (len %u)\n", what,
+			  len);
+}
+
+static s32 brcmf_bssid_dbg_assoc(struct brcmf_if *ifp,
+				 const struct brcmf_event_msg *e, void *data)
+{
+	struct brcmf_cfg80211_info *cfg = ifp->drvr->config;
+	struct brcmf_cfg80211_assoc_ielen_le *info;
+	u32 req_len;
+	s32 err;
+
+	brcmf_bssid_dbg_event(ifp, "assoc", e);
+	if (e->status == BRCMF_E_STATUS_SUCCESS)
+		return 0;
+
+	/* Show what the firmware put in the rejected request */
+	err = brcmf_fil_iovar_data_get(ifp, "assoc_info", cfg->extra_buf,
+				       WL_ASSOC_INFO_MAX);
+	if (err) {
+		BSSID_DBG(ifp, "assoc failed: assoc_info error %d\n", err);
+		return 0;
+	}
+	info = (struct brcmf_cfg80211_assoc_ielen_le *)cfg->extra_buf;
+	req_len = min_t(u32, le32_to_cpu(info->req_len), WL_ASSOC_INFO_MAX);
+	if (req_len) {
+		err = brcmf_fil_iovar_data_get(ifp, "assoc_req_ies",
+					       cfg->extra_buf,
+					       WL_ASSOC_INFO_MAX);
+		if (err) {
+			BSSID_DBG(ifp, "assoc failed: assoc_req_ies error %d\n",
+				  err);
+			return 0;
+		}
+	}
+	brcmf_bssid_dbg_rsne(ifp, "assoc failed", cfg->extra_buf, req_len);
+	return 0;
+}
+
 static s32
 brcmf_bss_connect_done(struct brcmf_cfg80211_info *cfg,
 		       struct net_device *ndev, const struct brcmf_event_msg *e,
@@ -6851,6 +6904,9 @@ brcmf_bss_connect_done(struct brcmf_cfg80211_info *cfg,
 		memset(&conn_params, 0, sizeof(conn_params));
 		if (completed) {
 			brcmf_get_assoc_ies(cfg, ifp);
+			brcmf_bssid_dbg_rsne(ifp, "connected",
+					     conn_info->req_ie,
+					     conn_info->req_ie_len);
 			brcmf_update_bss_info(cfg, ifp);
 			set_bit(BRCMF_VIF_STATUS_CONNECTED,
 				&ifp->vif->sme_state);
@@ -7388,6 +7444,9 @@ static void brcmf_register_event_handlers(struct brcmf_cfg80211_info *cfg)
 	brcmf_fweh_register(cfg->pub, BRCMF_E_ROAM_PREP, brcmf_bssid_dbg_notify);
 
 	brcmf_fwvid_register_event_handlers(cfg->pub);
+	/* Temporary: show the RSNE of association requests that fail */
+	brcmf_fweh_unregister(cfg->pub, BRCMF_E_ASSOC);
+	brcmf_fweh_register(cfg->pub, BRCMF_E_ASSOC, brcmf_bssid_dbg_assoc);
 }
 
 static void brcmf_deinit_priv_mem(struct brcmf_cfg80211_info *cfg)
