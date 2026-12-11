@@ -7003,6 +7003,21 @@ brcmf_notify_roaming_status(struct brcmf_if *ifp,
 			brcmf_bss_connect_done(cfg, ifp->ndev, e, true);
 			brcmf_net_setcarrier(ifp, true);
 		}
+	} else if (event == BRCMF_E_ROAM &&
+		   test_bit(BRCMF_VIF_STATUS_CONNECTING, &ifp->vif->sme_state)) {
+		/*
+		 * The firmware carries out a connect request made while
+		 * associated as a roam, and reports a failure only with this
+		 * event, staying with the current AP. Fail the attempt and
+		 * drop the old link, as for a link down during an attempt.
+		 */
+		brcmf_dbg(CONN, "roam failed, status %u\n", status);
+		brcmf_bss_connect_done(cfg, ifp->ndev, e, false);
+		brcmf_link_down(ifp->vif, WLAN_REASON_UNSPECIFIED, true);
+		brcmf_init_prof(ndev_to_prof(ifp->ndev));
+		if (ifp->ndev != cfg_to_ndev(cfg))
+			complete(&cfg->vif_disabled);
+		brcmf_net_setcarrier(ifp, false);
 	}
 
 	return 0;
