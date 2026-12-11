@@ -2070,14 +2070,17 @@ static bool device_prepare_smart_suspend(struct device *dev)
 
 	/*
 	 * The "smart suspend" feature is enabled for devices whose drivers ask
-	 * for it and for devices without PM callbacks.
+	 * for it and for devices without PM callbacks.  A device with a runtime
+	 * resume callback does not count as one without PM callbacks here, as
+	 * its runtime PM status cannot be set to "active" on resume without
+	 * running that callback.
 	 *
 	 * However, if "smart suspend" is not enabled for the device's parent
 	 * or any of its suppliers that take runtime PM into account, it cannot
 	 * be enabled for the device either.
 	 */
-	if (!dev->power.no_pm_callbacks &&
-	    !dev_pm_test_driver_flags(dev, DPM_FLAG_SMART_SUSPEND))
+	if (!dev_pm_test_driver_flags(dev, DPM_FLAG_SMART_SUSPEND) &&
+	    (!dev->power.no_pm_callbacks || pm_runtime_has_resume_callback(dev)))
 		return false;
 
 	if (dev->parent && !dev_pm_smart_suspend(dev->parent) &&
