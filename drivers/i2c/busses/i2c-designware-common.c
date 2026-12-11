@@ -828,7 +828,7 @@ static int i2c_dw_suspend(struct device *device)
 
 	i2c_mark_adapter_suspended(&dev->adapter);
 
-	return i2c_dw_runtime_suspend(device);
+	return pm_runtime_force_suspend(device);
 }
 
 static int i2c_dw_runtime_resume(struct device *device)
@@ -846,11 +846,12 @@ static int i2c_dw_runtime_resume(struct device *device)
 static int i2c_dw_resume(struct device *device)
 {
 	struct dw_i2c_dev *dev = dev_get_drvdata(device);
+	int ret;
 
-	i2c_dw_runtime_resume(device);
+	ret = pm_runtime_force_resume(device);
 	i2c_mark_adapter_resumed(&dev->adapter);
 
-	return 0;
+	return ret;
 }
 
 EXPORT_GPL_DEV_PM_OPS(i2c_dw_dev_pm_ops) = {
