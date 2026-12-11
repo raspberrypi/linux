@@ -87,6 +87,10 @@
 
 #define BRCMF_ND_INFO_TIMEOUT		msecs_to_jiffies(2000)
 
+/* Temporary connection debugging - not for release */
+#define BSSID_DBG(ifp, fmt, ...) \
+	wiphy_info((ifp)->drvr->wiphy, "bssid-dbg: " fmt, ##__VA_ARGS__)
+
 #define BRCMF_PS_MAX_TIMEOUT_MS		2000
 
 /* Dump obss definitions */
@@ -2381,15 +2385,83 @@ static void brcmf_set_join_pref(struct brcmf_if *ifp,
 }
 
 /*
+ * Copy an RSN IE to dst, leaving out its PMKID list. Returns the length of
+ * the copy, which is the length of the original if it has no PMKIDs.
+ */
+static u32 brcmf_copy_rsn_ie_without_pmkids(u8 *dst,
+					    const struct brcmf_tlv *rsn_ie)
+{
+	const u8 *ie = (const u8 *)rsn_ie;
+	u32 len = rsn_ie->len + TLV_HDR_LEN;
+	u32 offset, count, pmkids_end;
+	int i;
+
+	memcpy(dst, ie, len);
+
+	/* Skip the version, the group cipher and the two suite lists */
+	offset = TLV_HDR_LEN + WPA_IE_VERSION_LEN + WPA_IE_MIN_OUI_LEN;
+	for (i = 0; i < 2; i++) {
+		if (offset + WPA_IE_SUITE_COUNT_LEN > len)
+			return len;
+		count = get_unaligned_le16(ie + offset);
+		offset += WPA_IE_SUITE_COUNT_LEN + count * WPA_IE_MIN_OUI_LEN;
+	}
+
+	/* Skip the RSN capabilities */
+	offset += 2;
+	if (offset + WPA_IE_SUITE_COUNT_LEN > len)
+		return len;
+
+	count = get_unaligned_le16(ie + offset);
+	pmkids_end = offset + WPA_IE_SUITE_COUNT_LEN + count * WLAN_PMKID_LEN;
+	if (!count || pmkids_end > len)
+		return len;
+
+	/* Keep a zero count in case a group management cipher follows */
+	put_unaligned_le16(0, dst + offset);
+	memcpy(dst + offset + WPA_IE_SUITE_COUNT_LEN, ie + pmkids_end,
+	       len - pmkids_end);
+	len -= count * WLAN_PMKID_LEN;
+	dst[1] = len - TLV_HDR_LEN;
+
+	return len;
+}
+
+/*
+ * The firmware carries out a connect request made while associated as a
+ * roam. For a roam to an AP with a cached SAE PMKSA it builds the RSN IE of
+ * the reassociation request itself, and if the current association was made
+ * with a full SAE exchange that RSN IE has MFPC and MFPR clear. The "mfp"
+ * iovar can't be changed while associated, so the driver can't correct it.
+ * APs reject the request (status 31 or 40); the firmware may then fall back
+ * to a full SAE exchange, but reassociates with the stale PMKID and gets
+ * status 53. Roams that start with a full SAE exchange use the RSN IE from
+ * the supplicant and work, so ask for one of those instead.
+ */
+static bool brcmf_sae_roam_needs_full_sae(struct brcmf_if *ifp,
+					  struct cfg80211_connect_params *sme)
+{
+	return brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE_EXT) &&
+	       test_bit(BRCMF_VIF_STATUS_CONNECTED, &ifp->vif->sme_state) &&
+	       sme->crypto.n_akm_suites &&
+	       sme->crypto.akm_suites[0] == WLAN_AKM_SUITE_SAE &&
+	       !sme->crypto.sae_pwd &&
+	       sme->auth_type != NL80211_AUTHTYPE_SAE;
+}
+
+/*
  * For external SAE, pass the supplicant's RSNXE (or an empty one if it
  * didn't supply one) to the firmware along with the RSN IE. Otherwise
  * the firmware adds its own RSNXE to the (re)association request, which
  * can claim SAE H2E support when the supplicant authenticated using
  * hunting-and-pecking - an AP will reject that as a downgrade attack.
+ * When a full SAE exchange is forced, leave out the PMKIDs, which belong
+ * to the PMKSA that the exchange replaces.
  */
 static bool brcmf_set_sae_wpaie(struct brcmf_if *ifp,
 				struct cfg80211_connect_params *sme,
-				const struct brcmf_tlv *rsn_ie)
+				const struct brcmf_tlv *rsn_ie,
+				bool strip_pmkids)
 {
 	static const u8 empty_rsnx[] = { WLAN_EID_RSNX, 1, 0 };
 	u32 rsn_len = rsn_ie->len + TLV_HDR_LEN;
@@ -2414,7 +2486,10 @@ static bool brcmf_set_sae_wpaie(struct brcmf_if *ifp,
 	if (!buf)
 		return false;
 
-	memcpy(buf, rsn_ie, rsn_len);
+	if (strip_pmkids)
+		rsn_len = brcmf_copy_rsn_ie_without_pmkids(buf, rsn_ie);
+	else
+		memcpy(buf, rsn_ie, rsn_len);
 	memcpy(buf + rsn_len, rsnx, rsnx_len);
 	brcmf_fil_iovar_data_set(ifp, "wpaie", buf, rsn_len + rsnx_len);
 	kfree(buf);
@@ -2441,6 +2516,7 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	u16 chanspec;
 	s32 err = 0;
 	u32 ssid_len;
+	bool full_sae;
 
 	brcmf_dbg(TRACE, "Enter\n");
 	if (!check_vif_up(ifp->vif))
@@ -2456,6 +2532,12 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 
 	if (sme->bssid_hint)
 		sme->bssid = sme->bssid_hint;
+
+	full_sae = brcmf_sae_roam_needs_full_sae(ifp, sme);
+	if (full_sae) {
+		brcmf_dbg(CONN, "SAE roam: using a full SAE exchange\n");
+		sme->auth_type = NL80211_AUTHTYPE_SAE;
+	}
 
 	if (ifp->vif == cfg->p2p.bss_idx[P2PAPI_BSSCFG_PRIMARY].vif) {
 		/* A normal (non P2P) connection request setup. */
@@ -2476,7 +2558,8 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 				ie_len = rsn_ie->len + TLV_HDR_LEN;
 			}
 		}
-		if (wpa_ie || !rsn_ie || !brcmf_set_sae_wpaie(ifp, sme, rsn_ie))
+		if (wpa_ie || !rsn_ie ||
+		    !brcmf_set_sae_wpaie(ifp, sme, rsn_ie, full_sae))
 			brcmf_fil_iovar_data_set(ifp, "wpaie", ie, ie_len);
 	}
 
@@ -2486,6 +2569,16 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 		bphy_err(drvr, "Set Assoc REQ IE Failed\n");
 	else
 		brcmf_dbg(TRACE, "Applied Vndr IEs for Assoc request\n");
+
+	/* Remember the requested BSSID for reporting a failed attempt */
+	if (sme->bssid)
+		memcpy(profile->req_bssid, sme->bssid, ETH_ALEN);
+	else
+		eth_zero_addr(profile->req_bssid);
+
+	BSSID_DBG(ifp, "connect: ssid \"%.*s\" bssid %pM profile %pM state 0x%lx\n",
+		  (int)sme->ssid_len, sme->ssid, profile->req_bssid,
+		  profile->bssid, ifp->vif->sme_state);
 
 	set_bit(BRCMF_VIF_STATUS_CONNECTING, &ifp->vif->sme_state);
 
@@ -2635,9 +2728,16 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 
 	brcmf_set_join_pref(ifp, &sme->bss_select);
 
+	BSSID_DBG(ifp, "connect: auth_type %d wpa_versions 0x%x akm %08x (of %d) fwsup %d ft %d prev %pM chanspec 0x%04x\n",
+		  sme->auth_type, sme->crypto.wpa_versions,
+		  sme->crypto.n_akm_suites ? sme->crypto.akm_suites[0] : 0,
+		  sme->crypto.n_akm_suites, profile->use_fwsup,
+		  profile->is_ft, sme->prev_bssid, chanspec);
+
 	err  = brcmf_fil_bsscfg_data_set(ifp, "join", ext_join_params,
 					 join_params_size);
 	kfree(ext_join_params);
+	BSSID_DBG(ifp, "connect: join returned %d\n", err);
 	if (!err)
 		/* This is it. join command worked, we are done */
 		goto done;
@@ -2661,6 +2761,7 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	}
 	err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_SSID,
 				     &join_params, join_params_size);
+	BSSID_DBG(ifp, "connect: SET_SSID fallback returned %d\n", err);
 	if (err)
 		bphy_err(drvr, "BRCMF_C_SET_SSID failed (%d)\n", err);
 
@@ -2680,17 +2781,40 @@ brcmf_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 	struct brcmf_cfg80211_profile *profile = &ifp->vif->profile;
 	struct brcmf_pub *drvr = cfg->pub;
 	struct brcmf_scb_val_le scbval;
+	bool linked;
 	s32 err = 0;
 
 	brcmf_dbg(TRACE, "Enter. Reason code = %d\n", reason_code);
+	BSSID_DBG(ifp, "disconnect: reason %u profile %pM state 0x%lx\n",
+		  reason_code, profile->bssid, ifp->vif->sme_state);
+	if (test_bit(BRCMF_VIF_STATUS_CONNECTING, &ifp->vif->sme_state)) {
+		u8 fw_bssid[ETH_ALEN] = {};
+		s32 ret;
+
+		ret = brcmf_fil_cmd_data_get(ifp, BRCMF_C_GET_BSSID, fw_bssid,
+					     ETH_ALEN);
+		BSSID_DBG(ifp, "disconnect while connecting: firmware bssid %pM (err %d)\n",
+			  fw_bssid, ret);
+	}
 	if (!check_vif_up(ifp->vif))
 		return -EIO;
 
-	clear_bit(BRCMF_VIF_STATUS_CONNECTED, &ifp->vif->sme_state);
+	/*
+	 * If the firmware has a link it will report the link going down
+	 * after the disassociation. Wait for that event, otherwise it can be
+	 * handled after the next connect request and be taken for a failure
+	 * of that attempt.
+	 */
+	linked = test_and_clear_bit(BRCMF_VIF_STATUS_CONNECTED,
+				    &ifp->vif->sme_state);
+	linked |= test_and_clear_bit(BRCMF_VIF_STATUS_ASSOC_SUCCESS,
+				     &ifp->vif->sme_state);
 	clear_bit(BRCMF_VIF_STATUS_CONNECTING, &ifp->vif->sme_state);
 	clear_bit(BRCMF_VIF_STATUS_EAP_SUCCESS, &ifp->vif->sme_state);
-	clear_bit(BRCMF_VIF_STATUS_ASSOC_SUCCESS, &ifp->vif->sme_state);
 	cfg80211_disconnected(ndev, reason_code, NULL, 0, true, GFP_KERNEL);
+
+	if (linked)
+		reinit_completion(&ifp->vif->link_down);
 
 	memcpy(&scbval.ea, &profile->bssid, ETH_ALEN);
 	scbval.val = cpu_to_le32(reason_code);
@@ -2698,6 +2822,10 @@ brcmf_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 				     &scbval, sizeof(scbval));
 	if (err)
 		bphy_err(drvr, "error (%d)\n", err);
+	else if (linked &&
+		 !wait_for_completion_timeout(&ifp->vif->link_down,
+					      BRCMF_LINK_DOWN_TIMEOUT))
+		brcmf_dbg(CONN, "no link down event after disassociation\n");
 
 	brcmf_dbg(TRACE, "Exit\n");
 	return err;
@@ -2862,7 +2990,9 @@ brcmf_cfg80211_add_key(struct wiphy *wiphy, struct net_device *ndev,
 	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
 	struct brcmf_if *ifp = netdev_priv(ndev);
 	struct brcmf_pub *drvr = cfg->pub;
-	struct brcmf_wsec_key *key;
+	struct brcmf_wsec_key new_key;
+	struct brcmf_wsec_key *key = &new_key;
+	struct brcmf_wsec_key *slot;
 	s32 val;
 	s32 wsec;
 	s32 err;
@@ -2896,7 +3026,6 @@ brcmf_cfg80211_add_key(struct wiphy *wiphy, struct net_device *ndev,
 		ext_key = true;
 	}
 
-	key = &ifp->vif->profile.key[key_idx];
 	memset(key, 0, sizeof(*key));
 	if ((ext_key) && (!is_multicast_ether_addr(mac_addr)))
 		memcpy((char *)&key->ea, (void *)mac_addr, ETH_ALEN);
@@ -2955,7 +3084,35 @@ brcmf_cfg80211_add_key(struct wiphy *wiphy, struct net_device *ndev,
 		goto done;
 	}
 
-	err = send_key_to_dongle(ifp, key);
+	slot = &ifp->vif->profile.key[key_idx];
+
+	/*
+	 * Some firmware (e.g. 43436 9.88.4.121) keeps the receive replay
+	 * counters of the key already in a slot when new key data is
+	 * installed there, then rejects the new key's lower RSC with
+	 * BCME_REPLAY. A group key rekey reuses each index alternately, so
+	 * every second rekey fails. When a group key slot holds a different
+	 * key, clear it first so that the new key starts with fresh
+	 * counters. The old key at this index has not been used for a whole
+	 * rekey interval, so nothing is lost. A reinstall of the same key
+	 * must keep its counters, so leave that to the firmware.
+	 */
+	if (!ext_key && slot->algo != CRYPTO_ALGO_OFF &&
+	    (slot->algo != key->algo || slot->len != key->len ||
+	     memcmp(slot->data, key->data, key->len))) {
+		brcmf_dbg(CONN, "clearing key index (%d) before new key\n",
+			  key_idx);
+		memset(slot, 0, sizeof(*slot));
+		slot->index = key_idx;
+		slot->flags = BRCMF_PRIMARY_KEY;
+		err = send_key_to_dongle(ifp, slot);
+		if (err)
+			bphy_err(drvr, "clearing key index %d failed (%d)\n",
+				 key_idx, err);
+	}
+
+	*slot = new_key;
+	err = send_key_to_dongle(ifp, slot);
 	if (ext_key || err)
 		goto done;
 
@@ -4458,6 +4615,8 @@ brcmf_cfg80211_set_pmksa(struct wiphy *wiphy, struct net_device *ndev,
 
 	brcmf_dbg(CONN, "set_pmksa - PMK bssid: %pM =\n", pmksa->bssid);
 	brcmf_dbg(CONN, "%*ph\n", WLAN_PMKID_LEN, pmksa->pmkid);
+	BSSID_DBG(ifp, "set_pmksa: bssid %pM pmkid %*phN\n", pmksa->bssid,
+		  WLAN_PMKID_LEN, pmksa->pmkid);
 
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_PMKID_V3))
 		return brcmf_pmksa_v3_op(ifp, pmksa, true);
@@ -4502,6 +4661,7 @@ brcmf_cfg80211_del_pmksa(struct wiphy *wiphy, struct net_device *ndev,
 		return -EIO;
 
 	brcmf_dbg(CONN, "del_pmksa - PMK bssid = %pM\n", pmksa->bssid);
+	BSSID_DBG(ifp, "del_pmksa: bssid %pM\n", pmksa->bssid);
 
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_PMKID_V3))
 		return brcmf_pmksa_v3_op(ifp, pmksa, false);
@@ -4543,6 +4703,7 @@ brcmf_cfg80211_flush_pmksa(struct wiphy *wiphy, struct net_device *ndev)
 	brcmf_dbg(TRACE, "Enter\n");
 	if (!check_vif_up(ifp->vif))
 		return -EIO;
+	BSSID_DBG(ifp, "flush_pmksa\n");
 
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_PMKID_V3))
 		return brcmf_pmksa_v3_op(ifp, NULL, false);
@@ -6245,6 +6406,7 @@ struct brcmf_cfg80211_vif *brcmf_alloc_vif(struct brcmf_cfg80211_info *cfg,
 	vif->wdev.wiphy = cfg->wiphy;
 	vif->wdev.iftype = type;
 	init_completion(&vif->mgmt_tx);
+	init_completion(&vif->link_down);
 
 	brcmf_init_prof(&vif->profile);
 
@@ -6280,6 +6442,21 @@ void brcmf_cfg80211_free_netdev(struct net_device *ndev)
 
 	if (vif)
 		brcmf_free_vif(vif);
+}
+
+static void brcmf_bssid_dbg_event(struct brcmf_if *ifp, const char *what,
+				  const struct brcmf_event_msg *e)
+{
+	BSSID_DBG(ifp, "%s: event %s status %u reason %u flags 0x%x addr %pM state 0x%lx\n",
+		  what, brcmf_fweh_event_name(e->event_code), e->status,
+		  e->reason, e->flags, e->addr, ifp->vif->sme_state);
+}
+
+static s32 brcmf_bssid_dbg_notify(struct brcmf_if *ifp,
+				  const struct brcmf_event_msg *e, void *data)
+{
+	brcmf_bssid_dbg_event(ifp, "fw", e);
+	return 0;
 }
 
 static bool brcmf_is_linkup(struct brcmf_cfg80211_vif *vif,
@@ -6660,6 +6837,55 @@ done:
 	return err;
 }
 
+/* Temporary connection debugging - not for release */
+static void brcmf_bssid_dbg_rsne(struct brcmf_if *ifp, const char *what,
+				 const u8 *ies, u32 len)
+{
+	const u8 *rsne = ies ? cfg80211_find_ie(WLAN_EID_RSN, ies, len) : NULL;
+
+	if (rsne)
+		BSSID_DBG(ifp, "%s: assoc req RSNE %*phN\n", what,
+			  min_t(int, rsne[1] + 2, 64), rsne);
+	else
+		BSSID_DBG(ifp, "%s: assoc req has no RSNE (len %u)\n", what,
+			  len);
+}
+
+static s32 brcmf_bssid_dbg_assoc(struct brcmf_if *ifp,
+				 const struct brcmf_event_msg *e, void *data)
+{
+	struct brcmf_cfg80211_info *cfg = ifp->drvr->config;
+	struct brcmf_cfg80211_assoc_ielen_le *info;
+	u32 req_len;
+	s32 err;
+
+	brcmf_bssid_dbg_event(ifp, "assoc", e);
+	if (e->status == BRCMF_E_STATUS_SUCCESS)
+		return 0;
+
+	/* Show what the firmware put in the rejected request */
+	err = brcmf_fil_iovar_data_get(ifp, "assoc_info", cfg->extra_buf,
+				       WL_ASSOC_INFO_MAX);
+	if (err) {
+		BSSID_DBG(ifp, "assoc failed: assoc_info error %d\n", err);
+		return 0;
+	}
+	info = (struct brcmf_cfg80211_assoc_ielen_le *)cfg->extra_buf;
+	req_len = min_t(u32, le32_to_cpu(info->req_len), WL_ASSOC_INFO_MAX);
+	if (req_len) {
+		err = brcmf_fil_iovar_data_get(ifp, "assoc_req_ies",
+					       cfg->extra_buf,
+					       WL_ASSOC_INFO_MAX);
+		if (err) {
+			BSSID_DBG(ifp, "assoc failed: assoc_req_ies error %d\n",
+				  err);
+			return 0;
+		}
+	}
+	brcmf_bssid_dbg_rsne(ifp, "assoc failed", cfg->extra_buf, req_len);
+	return 0;
+}
+
 static s32
 brcmf_bss_connect_done(struct brcmf_cfg80211_info *cfg,
 		       struct net_device *ndev, const struct brcmf_event_msg *e,
@@ -6678,6 +6904,9 @@ brcmf_bss_connect_done(struct brcmf_cfg80211_info *cfg,
 		memset(&conn_params, 0, sizeof(conn_params));
 		if (completed) {
 			brcmf_get_assoc_ies(cfg, ifp);
+			brcmf_bssid_dbg_rsne(ifp, "connected",
+					     conn_info->req_ie,
+					     conn_info->req_ie_len);
 			brcmf_update_bss_info(cfg, ifp);
 			set_bit(BRCMF_VIF_STATUS_CONNECTED,
 				&ifp->vif->sme_state);
@@ -6691,7 +6920,16 @@ brcmf_bss_connect_done(struct brcmf_cfg80211_info *cfg,
 			bphy_err(ifp->drvr, "connect failed: event %u status %u reason %u\n",
 				 e->event_code, e->status, e->reason);
 		}
-		conn_params.links[0].bssid = profile->bssid;
+		/*
+		 * profile->bssid is only valid once the link is up. For a
+		 * failed attempt report the BSSID that was asked for, which
+		 * is all zeros if the caller left the choice to the firmware.
+		 */
+		conn_params.links[0].bssid = completed ? profile->bssid :
+							 profile->req_bssid;
+		if (!completed)
+			BSSID_DBG(ifp, "connect failed: reporting %pM profile %pM\n",
+				  profile->req_bssid, profile->bssid);
 		conn_params.req_ie = conn_info->req_ie;
 		conn_params.req_ie_len = conn_info->req_ie_len;
 		conn_params.resp_ie = conn_info->resp_ie;
@@ -6886,6 +7124,23 @@ brcmf_notify_start_auth(struct brcmf_if *ifp,
 	return 0;
 }
 
+/*
+ * Fail a connect attempt made while associated (a roam), and drop the link
+ * to the current AP, as for a link down during an attempt.
+ */
+static void brcmf_fail_roam_attempt(struct brcmf_if *ifp,
+				    const struct brcmf_event_msg *e)
+{
+	struct brcmf_cfg80211_info *cfg = ifp->drvr->config;
+
+	brcmf_bss_connect_done(cfg, ifp->ndev, e, false);
+	brcmf_link_down(ifp->vif, WLAN_REASON_UNSPECIFIED, true);
+	brcmf_init_prof(ndev_to_prof(ifp->ndev));
+	if (ifp->ndev != cfg_to_ndev(cfg))
+		complete(&cfg->vif_disabled);
+	brcmf_net_setcarrier(ifp, false);
+}
+
 static s32
 brcmf_notify_connect_status(struct brcmf_if *ifp,
 			    const struct brcmf_event_msg *e, void *data)
@@ -6906,6 +7161,7 @@ brcmf_notify_connect_status(struct brcmf_if *ifp,
 	if (brcmf_is_apmode(ifp->vif)) {
 		err = brcmf_notify_connect_status_ap(cfg, ndev, e, data);
 	} else if (brcmf_is_linkup(ifp->vif, e)) {
+		brcmf_bssid_dbg_event(ifp, "link up", e);
 		brcmf_dbg(CONN, "Linkup\n");
 		if (brcmf_is_ibssmode(ifp->vif)) {
 			brcmf_inform_ibss(cfg, ndev, e->addr);
@@ -6920,7 +7176,10 @@ brcmf_notify_connect_status(struct brcmf_if *ifp,
 			brcmf_bss_connect_done(cfg, ndev, e, true);
 		brcmf_net_setcarrier(ifp, true);
 	} else if (brcmf_is_linkdown(ifp->vif, e)) {
+		brcmf_bssid_dbg_event(ifp, "link down", e);
 		brcmf_dbg(CONN, "Linkdown\n");
+		if (e->event_code == BRCMF_E_LINK)
+			complete(&ifp->vif->link_down);
 		if (!brcmf_is_ibssmode(ifp->vif) &&
 		    (test_bit(BRCMF_VIF_STATUS_CONNECTED,
 			      &ifp->vif->sme_state) ||
@@ -6928,8 +7187,30 @@ brcmf_notify_connect_status(struct brcmf_if *ifp,
 			      &ifp->vif->sme_state))) {
 			if (test_bit(BRCMF_VIF_STATUS_CONNECTED,
 				     &ifp->vif->sme_state) &&
-			    memcmp(profile->bssid, e->addr, ETH_ALEN))
+			    memcmp(profile->bssid, e->addr, ETH_ALEN)) {
+				/*
+				 * Not from the current AP. If the AP of a
+				 * roam in progress refused us, fail the
+				 * attempt instead of waiting for the old
+				 * link to time out.
+				 */
+				if (e->event_code != BRCMF_E_LINK &&
+				    test_bit(BRCMF_VIF_STATUS_CONNECTING,
+					     &ifp->vif->sme_state) &&
+				    ether_addr_equal(profile->req_bssid,
+						     e->addr)) {
+					brcmf_dbg(CONN, "roam to %pM failed, event %u reason %u\n",
+						  e->addr, e->event_code,
+						  e->reason);
+					BSSID_DBG(ifp, "roam to %pM refused by target, failing attempt\n",
+						  e->addr);
+					brcmf_fail_roam_attempt(ifp, e);
+				} else {
+					BSSID_DBG(ifp, "link down ignored: not from %pM\n",
+						  profile->bssid);
+				}
 				return err;
+			}
 
 			brcmf_bss_connect_done(cfg, ndev, e, false);
 			brcmf_link_down(ifp->vif,
@@ -6944,13 +7225,17 @@ brcmf_notify_connect_status(struct brcmf_if *ifp,
 			brcmf_net_setcarrier(ifp, false);
 		}
 	} else if (brcmf_is_nonetwork(cfg, e)) {
+		brcmf_bssid_dbg_event(ifp, "no network", e);
 		if (brcmf_is_ibssmode(ifp->vif))
 			clear_bit(BRCMF_VIF_STATUS_CONNECTING,
 				  &ifp->vif->sme_state);
 		else
 			brcmf_bss_connect_done(cfg, ndev, e, false);
 	} else if (e->event_code == BRCMF_E_AUTH) {
+		brcmf_bssid_dbg_event(ifp, "auth", e);
 		brcmf_handle_auth_event(ifp, cfg, ndev, e, data);
+	} else {
+		brcmf_bssid_dbg_event(ifp, "other", e);
 	}
 
 	return err;
@@ -6964,6 +7249,7 @@ brcmf_notify_roaming_status(struct brcmf_if *ifp,
 	u32 event = e->event_code;
 	u32 status = e->status;
 
+	brcmf_bssid_dbg_event(ifp, "roam", e);
 	if (event == BRCMF_E_ROAM && status == BRCMF_E_STATUS_SUCCESS) {
 		if (test_bit(BRCMF_VIF_STATUS_CONNECTED,
 			     &ifp->vif->sme_state)) {
@@ -6972,6 +7258,16 @@ brcmf_notify_roaming_status(struct brcmf_if *ifp,
 			brcmf_bss_connect_done(cfg, ifp->ndev, e, true);
 			brcmf_net_setcarrier(ifp, true);
 		}
+	} else if (event == BRCMF_E_ROAM &&
+		   test_bit(BRCMF_VIF_STATUS_CONNECTING, &ifp->vif->sme_state)) {
+		/*
+		 * The firmware carries out a connect request made while
+		 * associated as a roam, and reports a failure only with this
+		 * event, staying with the current AP. Fail the attempt and
+		 * drop the old link, as for a link down during an attempt.
+		 */
+		brcmf_dbg(CONN, "roam failed, status %u\n", status);
+		brcmf_fail_roam_attempt(ifp, e);
 	}
 
 	return 0;
@@ -7140,8 +7436,17 @@ static void brcmf_register_event_handlers(struct brcmf_cfg80211_info *cfg)
 			    brcmf_notify_connect_status);
 	brcmf_fweh_register(cfg->pub, BRCMF_E_RSSI, brcmf_notify_rssi);
 	brcmf_fweh_register(cfg->pub, BRCMF_E_JOIN_START, brcmf_notify_start_auth);
+	/* Temporary: enable and log join/assoc progress events */
+	brcmf_fweh_register(cfg->pub, BRCMF_E_JOIN, brcmf_bssid_dbg_notify);
+	brcmf_fweh_register(cfg->pub, BRCMF_E_ASSOC, brcmf_bssid_dbg_notify);
+	brcmf_fweh_register(cfg->pub, BRCMF_E_REASSOC, brcmf_bssid_dbg_notify);
+	brcmf_fweh_register(cfg->pub, BRCMF_E_DISASSOC, brcmf_bssid_dbg_notify);
+	brcmf_fweh_register(cfg->pub, BRCMF_E_ROAM_PREP, brcmf_bssid_dbg_notify);
 
 	brcmf_fwvid_register_event_handlers(cfg->pub);
+	/* Temporary: show the RSNE of association requests that fail */
+	brcmf_fweh_unregister(cfg->pub, BRCMF_E_ASSOC);
+	brcmf_fweh_register(cfg->pub, BRCMF_E_ASSOC, brcmf_bssid_dbg_assoc);
 }
 
 static void brcmf_deinit_priv_mem(struct brcmf_cfg80211_info *cfg)
