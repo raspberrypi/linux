@@ -7023,6 +7023,23 @@ brcmf_notify_start_auth(struct brcmf_if *ifp,
 	return 0;
 }
 
+/*
+ * Fail a connect attempt made while associated (a roam), and drop the link
+ * to the current AP, as for a link down during an attempt.
+ */
+static void brcmf_fail_roam_attempt(struct brcmf_if *ifp,
+				    const struct brcmf_event_msg *e)
+{
+	struct brcmf_cfg80211_info *cfg = ifp->drvr->config;
+
+	brcmf_bss_connect_done(cfg, ifp->ndev, e, false);
+	brcmf_link_down(ifp->vif, WLAN_REASON_UNSPECIFIED, true);
+	brcmf_init_prof(ndev_to_prof(ifp->ndev));
+	if (ifp->ndev != cfg_to_ndev(cfg))
+		complete(&cfg->vif_disabled);
+	brcmf_net_setcarrier(ifp, false);
+}
+
 static s32
 brcmf_notify_connect_status(struct brcmf_if *ifp,
 			    const struct brcmf_event_msg *e, void *data)
@@ -7067,8 +7084,25 @@ brcmf_notify_connect_status(struct brcmf_if *ifp,
 			      &ifp->vif->sme_state))) {
 			if (test_bit(BRCMF_VIF_STATUS_CONNECTED,
 				     &ifp->vif->sme_state) &&
-			    memcmp(profile->bssid, e->addr, ETH_ALEN))
+			    memcmp(profile->bssid, e->addr, ETH_ALEN)) {
+				/*
+				 * Not from the current AP. If the AP of a
+				 * roam in progress refused us, fail the
+				 * attempt instead of waiting for the old
+				 * link to time out.
+				 */
+				if (e->event_code != BRCMF_E_LINK &&
+				    test_bit(BRCMF_VIF_STATUS_CONNECTING,
+					     &ifp->vif->sme_state) &&
+				    ether_addr_equal(profile->req_bssid,
+						     e->addr)) {
+					brcmf_dbg(CONN, "roam to %pM failed, event %u reason %u\n",
+						  e->addr, e->event_code,
+						  e->reason);
+					brcmf_fail_roam_attempt(ifp, e);
+				}
 				return err;
+			}
 
 			brcmf_bss_connect_done(cfg, ndev, e, false);
 			brcmf_link_down(ifp->vif,
@@ -7120,12 +7154,7 @@ brcmf_notify_roaming_status(struct brcmf_if *ifp,
 		 * drop the old link, as for a link down during an attempt.
 		 */
 		brcmf_dbg(CONN, "roam failed, status %u\n", status);
-		brcmf_bss_connect_done(cfg, ifp->ndev, e, false);
-		brcmf_link_down(ifp->vif, WLAN_REASON_UNSPECIFIED, true);
-		brcmf_init_prof(ndev_to_prof(ifp->ndev));
-		if (ifp->ndev != cfg_to_ndev(cfg))
-			complete(&cfg->vif_disabled);
-		brcmf_net_setcarrier(ifp, false);
+		brcmf_fail_roam_attempt(ifp, e);
 	}
 
 	return 0;
