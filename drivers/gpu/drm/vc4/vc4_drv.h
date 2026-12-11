@@ -24,6 +24,7 @@
 #include <kunit/test-bug.h>
 
 #include "uapi/drm/vc4_drm.h"
+#include "vc4_regs.h"
 
 struct drm_device;
 struct drm_gem_object;
@@ -610,6 +611,20 @@ extern const struct vc4_pv_data bcm2711_pv4_data;
 extern const struct vc4_pv_data bcm2712_pv0_data;
 extern const struct vc4_pv_data bcm2712_pv1_data;
 
+struct vc6_gamma_entry {
+	u32 x_c_terms;
+	u32 grad_term;
+};
+
+static inline struct vc6_gamma_entry vc6d_hvs_gamma_entry(u32 x, u32 c, u32 g)
+{
+	return (struct vc6_gamma_entry) {
+		.x_c_terms = VC4_SET_FIELD(x, SCALER6D_DSPGAMMA_OFF_X) |
+			     VC4_SET_FIELD(c, SCALER6D_DSPGAMMA_OFF_C),
+		.grad_term = g,
+	};
+}
+
 struct vc4_crtc {
 	struct drm_crtc base;
 	struct platform_device *pdev;
@@ -619,9 +634,19 @@ struct vc4_crtc {
 	/* Timestamp at start of vblank irq - unaffected by lock delays. */
 	ktime_t t_vblank;
 
-	u8 lut_r[256];
-	u8 lut_g[256];
-	u8 lut_b[256];
+	union {
+		struct {  /* VC4 gamma LUT */
+			u8 lut_r[256];
+			u8 lut_g[256];
+			u8 lut_b[256];
+		};
+		struct {  /* VC5 and VC6_D gamma PWL entries */
+			struct vc6_gamma_entry pwl_r[SCALER6D_DSPGAMMA_NUM_POINTS];
+			struct vc6_gamma_entry pwl_g[SCALER6D_DSPGAMMA_NUM_POINTS];
+			struct vc6_gamma_entry pwl_b[SCALER6D_DSPGAMMA_NUM_POINTS];
+			struct vc6_gamma_entry pwl_a[SCALER6D_DSPGAMMA_NUM_POINTS];
+		};
+	};
 
 	struct drm_pending_vblank_event *event;
 
@@ -1032,6 +1057,7 @@ void vc4_crtc_destroy_state(struct drm_crtc *crtc,
 void vc4_crtc_reset(struct drm_crtc *crtc);
 void vc4_crtc_handle_vblank(struct vc4_crtc *crtc);
 void vc4_crtc_send_vblank(struct drm_crtc *crtc);
+unsigned int vc4_crtc_get_cob_allocation(struct vc4_dev *vc4, unsigned int channel);
 int vc4_crtc_late_register(struct drm_crtc *crtc);
 void vc4_crtc_get_margins(struct drm_crtc_state *state,
 			  unsigned int *left, unsigned int *right,
@@ -1117,6 +1143,7 @@ void vc4_hvs_atomic_enable(struct drm_crtc *crtc, struct drm_atomic_state *state
 void vc4_hvs_atomic_disable(struct drm_crtc *crtc, struct drm_atomic_state *state);
 void vc4_hvs_atomic_flush(struct drm_crtc *crtc, struct drm_atomic_state *state);
 void vc4_hvs_dump_state(struct vc4_hvs *hvs);
+void vc6_hvs_reset_gamma_pwl(struct vc4_crtc *vc4_crtc);
 void vc4_hvs_unmask_underrun(struct vc4_hvs *hvs, int channel);
 void vc4_hvs_mask_underrun(struct vc4_hvs *hvs, int channel);
 int vc4_hvs_debugfs_init(struct drm_minor *minor);

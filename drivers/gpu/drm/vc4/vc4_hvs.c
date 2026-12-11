@@ -22,9 +22,11 @@
 #include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/component.h>
+#include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/platform_device.h>
 #include <linux/pm.h>
+#include <linux/random.h>
 
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_drv.h>
@@ -201,6 +203,7 @@ static const struct debugfs_reg32 vc6_d_hvs_regs[] = {
 	VC4_REG32(SCALER6D_HISTBIN6),
 	VC4_REG32(SCALER6D_HISTBIN7),
 	VC4_REG32(SCALER6D_HVS_ID),
+	VC4_REG32(SCALER6D_DITHERGAMMA),
 };
 
 void vc4_hvs_dump_state(struct vc4_hvs *hvs)
@@ -402,6 +405,85 @@ static int vc4_hvs_debugfs_lbm_allocs(struct seq_file *m, void *data)
 	return 0;
 }
 
+static int vc6_hvs_debugfs_gamma(struct seq_file *m, void *data)
+{
+	struct drm_debugfs_entry *entry = m->private;
+	struct drm_device *dev = entry->dev;
+	struct vc4_dev *vc4 = to_vc4_dev(dev);
+	struct vc4_hvs *hvs = vc4->hvs;
+	struct drm_printer p = drm_seq_file_printer(m);
+	unsigned int i, chan;
+	u32 dispstat, dither_gamma;
+
+	for (chan = 0; chan < SCALER_CHANNELS_COUNT; chan++) {
+		u32 x_c, grad;
+		u32 offset = SCALER6D_DSPGAMMA_START +
+			chan * SCALER6D_DSPGAMMA_CHAN_OFFSET;
+
+		dispstat = VC4_GET_FIELD(HVS_READ(SCALER6_DISPX_STATUS(chan)),
+					 SCALER6_DISPX_STATUS_MODE);
+		if (dispstat == SCALER6_DISPX_STATUS_MODE_DISABLED ||
+		    dispstat == SCALER6_DISPX_STATUS_MODE_EOF) {
+			drm_printf(&p, "HVS channel %u: disabled\n", chan);
+			continue;
+		}
+
+		dither_gamma = HVS_READ(SCALER6D_DITHERGAMMA);
+		if (!(dither_gamma & SCALER6D_DITHERGAMMA_GAMMA(chan))) {
+			drm_printf(&p, "HVS channel %u: Gamma disabled\n", chan);
+			continue;
+		}
+
+		drm_printf(&p, "HVS channel %u:\n", chan);
+		drm_printf(&p, "  blue:\n");
+		for (i = 0; i < SCALER6D_DSPGAMMA_NUM_POINTS; i++, offset += 8) {
+			x_c = HVS_READ(offset);
+			grad = HVS_READ(offset + 4);
+			drm_printf(&p, "  %08x %08x - x %u, c %u, grad %u\n",
+				   x_c, grad,
+				   VC4_GET_FIELD(x_c, SCALER6D_DSPGAMMA_OFF_X),
+				   VC4_GET_FIELD(x_c, SCALER6D_DSPGAMMA_OFF_C),
+				   grad);
+		}
+		drm_printf(&p, "  green:\n");
+		for (i = 0; i < SCALER6D_DSPGAMMA_NUM_POINTS; i++, offset += 8) {
+			x_c = HVS_READ(offset);
+			grad = HVS_READ(offset + 4);
+			drm_printf(&p, "  %08x %08x - x %u, c %u, grad %u\n",
+				   x_c, grad,
+				   VC4_GET_FIELD(x_c, SCALER6D_DSPGAMMA_OFF_X),
+				   VC4_GET_FIELD(x_c, SCALER6D_DSPGAMMA_OFF_C),
+				   grad);
+		}
+		drm_printf(&p, "  red:\n");
+		for (i = 0; i < SCALER6D_DSPGAMMA_NUM_POINTS; i++, offset += 8) {
+			x_c = HVS_READ(offset);
+			grad = HVS_READ(offset + 4);
+			drm_printf(&p, "  %08x %08x - x %u, c %u, grad %u\n",
+				   x_c, grad,
+				   VC4_GET_FIELD(x_c, SCALER6D_DSPGAMMA_OFF_X),
+				   VC4_GET_FIELD(x_c, SCALER6D_DSPGAMMA_OFF_C),
+				   grad);
+		}
+
+		/* Alpha only valid on channel 2 */
+		if (chan != 2)
+			continue;
+
+		drm_printf(&p, "  alpha:\n");
+		for (i = 0; i < SCALER6D_DSPGAMMA_NUM_POINTS; i++, offset += 8) {
+			x_c = HVS_READ(offset);
+			grad = HVS_READ(offset + 4);
+			drm_printf(&p, "  %08x %08x - x %u, c %u, grad %u\n",
+				   x_c, grad,
+				   VC4_GET_FIELD(x_c, SCALER6D_DSPGAMMA_OFF_X),
+				   VC4_GET_FIELD(x_c, SCALER6D_DSPGAMMA_OFF_C),
+				   grad);
+		}
+	}
+	return 0;
+}
+
 /* The filter kernel is composed of dwords each containing 3 9-bit
  * signed integers packed next to each other.
  */
@@ -548,6 +630,331 @@ static void vc4_hvs_update_gamma_lut(struct vc4_hvs *hvs,
 	}
 
 	vc4_hvs_lut_load(hvs, vc4_crtc);
+}
+
+/* While its channel is running, BCM2711 drops most writes to the gamma
+ * PWL, more so at lower pixel clocks, and all of them while the channel
+ * waits in vertical blanking, so write each word until it reads back.
+ * @park_line is the line at which the HVS waits during vertical blanking.
+ */
+static bool vc5_hvs_write_gamma_word(struct vc4_hvs *hvs, unsigned int chan,
+				     u32 park_line, u32 offset, u32 val,
+				     u32 mask)
+{
+	ktime_t timeout = ktime_add_ms(ktime_get(), 10);
+	u32 stat;
+
+	do {
+		HVS_WRITE(offset, val);
+		if ((HVS_READ(offset) & mask) == val)
+			return true;
+
+		stat = HVS_READ(SCALER_DISPSTATX(chan));
+		if ((stat & SCALER_DISPSTATX_FULL) &&
+		    VC4_GET_FIELD(stat, SCALER_DISPSTATX_LINE) <= park_line)
+			usleep_range(50, 100);
+		else
+			/* Stop the retries staying in step with the scanout. */
+			ndelay(get_random_u32_below(200));
+	} while (ktime_before(ktime_get(), timeout));
+
+	drm_warn_once(&hvs->vc4->base,
+		      "Gamma PWL write at 0x%x not accepted\n", offset);
+	return false;
+}
+
+static bool vc6_hvs_write_gamma_entry(struct vc4_dev *vc4,
+				      unsigned int chan, u32 park_line,
+				      u32 offset,
+				      struct vc6_gamma_entry *gamma)
+{
+	struct vc4_hvs *hvs = vc4->hvs;
+
+	if (vc4->gen == VC4_GEN_5)
+		return vc5_hvs_write_gamma_word(hvs, chan, park_line, offset,
+						gamma->x_c_terms,
+						SCALER6D_DSPGAMMA_OFF_X_MASK |
+						SCALER6D_DSPGAMMA_OFF_C_MASK) &&
+		       vc5_hvs_write_gamma_word(hvs, chan, park_line, offset + 4,
+						gamma->grad_term,
+						SCALER6D_DSPGAMMA_GRAD_MASK);
+
+	HVS_WRITE(offset, gamma->x_c_terms);
+	HVS_WRITE(offset + 4, gamma->grad_term);
+	return true;
+}
+
+void vc6_hvs_reset_gamma_pwl(struct vc4_crtc *vc4_crtc)
+{
+	unsigned int i;
+
+	/* Linear, assuming a 12-bit pipeline. */
+	for (i = 0; i < SCALER6D_DSPGAMMA_NUM_POINTS; i++) {
+		struct vc6_gamma_entry entry =
+			vc6d_hvs_gamma_entry(i << 8, i << 12, 1 << 8);
+
+		vc4_crtc->pwl_r[i] = entry;
+		vc4_crtc->pwl_g[i] = entry;
+		vc4_crtc->pwl_b[i] = entry;
+		vc4_crtc->pwl_a[i] = entry;
+	}
+}
+
+static void vc6_hvs_lut_load(struct drm_crtc *crtc)
+{
+	struct drm_device *dev = crtc->dev;
+	struct vc4_dev *vc4 = to_vc4_dev(dev);
+	struct vc4_crtc *vc4_crtc = to_vc4_crtc(crtc);
+	struct vc4_crtc_state *vc4_state = to_vc4_crtc_state(crtc->state);
+	unsigned int chan = vc4_state->assigned_channel;
+	unsigned int hdisplay = crtc->state->adjusted_mode.crtc_hdisplay;
+	struct vc6_gamma_entry *pwl[] = {
+		vc4_crtc->pwl_b, vc4_crtc->pwl_g, vc4_crtc->pwl_r, vc4_crtc->pwl_a
+	};
+	/* Alpha only valid on channel 2 */
+	unsigned int num_comps = chan == 2 ? 4 : 3;
+	u32 park_line = 0;
+	unsigned int comp, i;
+	u32 offset;
+
+	if (vc4->gen == VC4_GEN_5) {
+		offset = SCALER5_DSPGAMMA_START +
+			chan * SCALER5_DSPGAMMA_CHAN_OFFSET;
+		if (hdisplay)
+			park_line = vc4_crtc_get_cob_allocation(vc4, chan) /
+				    hdisplay;
+	} else {
+		offset = SCALER6D_DSPGAMMA_START +
+			chan * SCALER6D_DSPGAMMA_CHAN_OFFSET;
+	}
+
+	for (comp = 0; comp < num_comps; comp++) {
+		for (i = 0; i < SCALER6D_DSPGAMMA_NUM_POINTS; i++, offset += 8) {
+			/* If a write wasn't accepted, the rest won't be. */
+			if (!vc6_hvs_write_gamma_entry(vc4, chan, park_line,
+						       offset, &pwl[comp][i]))
+				return;
+		}
+	}
+}
+
+static struct vc6_gamma_entry vc6_hvs_gamma_entry_from_lut(u16 lut_start,
+							   u16 lut_end,
+							   unsigned int i,
+							   unsigned int step)
+{
+	u32 start = drm_color_lut_extract(lut_start, 12);
+	u32 end = drm_color_lut_extract(lut_end, 12);
+
+	/* Negative gradients not permitted by the hardware, so
+	 * flatten such points out.
+	 */
+	if (end < start)
+		end = start;
+
+	/* Assume 12bit pipeline.
+	 * X evenly spread over full range (12 bit).
+	 * C as U12.4 format.
+	 * Gradient as U4.8 format.
+	 */
+	return vc6d_hvs_gamma_entry(i << 8, start << 4,
+				    ((end - start) << 4) / (step - 1));
+}
+
+static void vc6_hvs_update_gamma_lut(struct drm_crtc *crtc)
+{
+	struct vc4_crtc *vc4_crtc = to_vc4_crtc(crtc);
+	struct drm_color_lut *lut = crtc->state->gamma_lut->data;
+	unsigned int step, i;
+
+	/* HVS6 has a 16 point piecewise linear function for each colour
+	 * channel (including alpha on channel 2) on each display channel.
+	 *
+	 * Currently take a crude subsample of the gamma LUT, but this could
+	 * be improved to implement curve fitting.
+	 */
+	step = crtc->gamma_size / SCALER6D_DSPGAMMA_NUM_POINTS;
+	for (i = 0; i < SCALER6D_DSPGAMMA_NUM_POINTS; i++) {
+		const struct drm_color_lut *start = &lut[i * step];
+		const struct drm_color_lut *end = &lut[(i + 1) * step - 1];
+
+		vc4_crtc->pwl_r[i] =
+			vc6_hvs_gamma_entry_from_lut(start->red, end->red, i, step);
+		vc4_crtc->pwl_g[i] =
+			vc6_hvs_gamma_entry_from_lut(start->green, end->green, i, step);
+		vc4_crtc->pwl_b[i] =
+			vc6_hvs_gamma_entry_from_lut(start->blue, end->blue, i, step);
+	}
+
+	vc6_hvs_lut_load(crtc);
+}
+
+/* Converts a DRM S31.32 sign-magnitude value to two's complement with
+ * frac_bits fractional bits, saturating to width bits.
+ */
+static u32 vc5_ctm_to_fixed(u64 in, unsigned int frac_bits,
+			    unsigned int width)
+{
+	s64 max = BIT_ULL(width - 1) - 1;
+	s64 val = min_t(u64, (in & ~BIT_ULL(63)) >> (32 - frac_bits), max);
+
+	if (in & BIT_ULL(63))
+		val = -val;
+
+	return val & GENMASK(width - 1, 0);
+}
+
+static void vc6d_hvs_load_ctm(struct vc4_hvs *hvs, unsigned int chan,
+			      const struct drm_color_ctm *ctm)
+{
+	const u64 *m = ctm->matrix;
+	unsigned int row;
+
+	for (row = 0; row < 3; row++) {
+		HVS_WRITE(SCALER6D_DISPX_CSC_MAT0(chan, row),
+			  VC4_SET_FIELD(vc5_ctm_to_fixed(m[row * 3 + 0], 13, 16),
+					SCALER6D_CSC_MAT0_RY));
+		HVS_WRITE(SCALER6D_DISPX_CSC_MAT1(chan, row),
+			  VC4_SET_FIELD(vc5_ctm_to_fixed(m[row * 3 + 1], 13, 16),
+					SCALER6D_CSC_MAT1_GU) |
+			  VC4_SET_FIELD(vc5_ctm_to_fixed(m[row * 3 + 2], 13, 16),
+					SCALER6D_CSC_MAT1_BV));
+		HVS_WRITE(SCALER6D_DISPX_CSC_CLAMP(chan, row),
+			  VC4_SET_FIELD(0xfff, SCALER6D_CSC_CLAMP_HIGH) |
+			  VC4_SET_FIELD(0, SCALER6D_CSC_CLAMP_LOW));
+	}
+	HVS_WRITE(SCALER6D_DISPX_CSC_CFG(chan), 0);
+}
+
+static const struct drm_color_ctm vc5_identity_ctm = {
+	.matrix = { BIT_ULL(32), 0, 0, 0, BIT_ULL(32), 0, 0, 0, BIT_ULL(32) },
+};
+
+static void vc5_hvs_load_ctm(struct vc4_hvs *hvs, unsigned int chan,
+			     const struct drm_color_ctm *ctm)
+{
+	const u64 *m = ctm->matrix;
+
+	HVS_WRITE(SCALER5_OLEDCOEF2(chan),
+		  VC4_SET_FIELD(vc5_ctm_to_fixed(m[0], 9, 10), SCALER_OLEDCOEF2_R_TO_R) |
+		  VC4_SET_FIELD(vc5_ctm_to_fixed(m[3], 9, 10), SCALER_OLEDCOEF2_R_TO_G) |
+		  VC4_SET_FIELD(vc5_ctm_to_fixed(m[6], 9, 10), SCALER_OLEDCOEF2_R_TO_B));
+	HVS_WRITE(SCALER5_OLEDCOEF1(chan),
+		  VC4_SET_FIELD(vc5_ctm_to_fixed(m[1], 9, 10), SCALER_OLEDCOEF1_G_TO_R) |
+		  VC4_SET_FIELD(vc5_ctm_to_fixed(m[4], 9, 10), SCALER_OLEDCOEF1_G_TO_G) |
+		  VC4_SET_FIELD(vc5_ctm_to_fixed(m[7], 9, 10), SCALER_OLEDCOEF1_G_TO_B));
+	HVS_WRITE(SCALER5_OLEDCOEF0(chan),
+		  VC4_SET_FIELD(vc5_ctm_to_fixed(m[2], 9, 10), SCALER_OLEDCOEF0_B_TO_R) |
+		  VC4_SET_FIELD(vc5_ctm_to_fixed(m[5], 9, 10), SCALER_OLEDCOEF0_B_TO_G) |
+		  VC4_SET_FIELD(vc5_ctm_to_fixed(m[8], 9, 10), SCALER_OLEDCOEF0_B_TO_B));
+}
+
+static void vc6c_hvs_load_ctm(struct vc4_hvs *hvs, unsigned int chan,
+			      const struct drm_color_ctm *ctm)
+{
+	unsigned int row, col;
+
+	HVS_WRITE(SCALER6C_CFC2_MA_LSHF(chan), 0);
+	for (row = 0; row < 3; row++) {
+		for (col = 0; col < 3; col++)
+			HVS_WRITE(SCALER6C_CFC2_MA_COEFF(chan, row, col),
+				  vc5_ctm_to_fixed(ctm->matrix[row * 3 + col],
+						   22, 25));
+		HVS_WRITE(SCALER6C_CFC2_MA_COEFF(chan, row, 3), 0);
+	}
+}
+
+/* The gamma PWL and CSC matrix are bypassed unless CSC_EN is set as well. */
+static void vc6d_hvs_enable_colour(struct vc4_hvs *hvs, unsigned int chan,
+				   bool gamma, bool ctm)
+{
+	unsigned long flags;
+	u32 reg;
+
+	spin_lock_irqsave(&hvs->mm_lock, flags);
+	reg = HVS_READ(SCALER6D_DITHERGAMMA);
+	reg &= ~(SCALER6D_DITHERGAMMA_GAMMA(chan) |
+		 SCALER6D_DITHERGAMMA_CSC(chan));
+	if (gamma)
+		reg |= SCALER6D_DITHERGAMMA_GAMMA(chan);
+	if (ctm)
+		reg |= SCALER6D_DITHERGAMMA_CSC(chan);
+	HVS_WRITE(SCALER6D_DITHERGAMMA, reg);
+	spin_unlock_irqrestore(&hvs->mm_lock, flags);
+
+	reg = HVS_READ(SCALER6_DISPX_CTRL1(chan));
+	reg &= ~SCALER6_DISPX_CTRL1_CSC_EN;
+	if (gamma || ctm)
+		reg |= SCALER6_DISPX_CTRL1_CSC_EN;
+	HVS_WRITE(SCALER6_DISPX_CTRL1(chan), reg);
+}
+
+/* @stopped: the channel isn't running, as in vc4_hvs_init_channel(). */
+static void vc4_hvs_update_colour(struct vc4_hvs *hvs, struct drm_crtc *crtc,
+				  bool stopped)
+{
+	struct drm_crtc_state *state = crtc->state;
+	unsigned int chan = to_vc4_crtc_state(state)->assigned_channel;
+	const struct drm_color_ctm *ctm = state->ctm ? state->ctm->data : NULL;
+	u32 reg;
+
+	switch (hvs->vc4->gen) {
+	case VC4_GEN_5:
+		/* Clearing DISPBKGND_GAMMA while the channel is running can
+		 * stall it, so leave the gamma stage enabled, with a linear
+		 * PWL when there is no gamma LUT.
+		 */
+		if (state->gamma_lut) {
+			vc6_hvs_update_gamma_lut(crtc);
+		} else {
+			vc6_hvs_reset_gamma_pwl(to_vc4_crtc(crtc));
+			vc6_hvs_lut_load(crtc);
+		}
+		HVS_WRITE(SCALER_DISPBKGNDX(chan),
+			  HVS_READ(SCALER_DISPBKGNDX(chan)) |
+			  SCALER_DISPBKGND_GAMMA);
+
+		reg = HVS_READ(SCALER5_OLEDOFFS(chan));
+		if (ctm) {
+			vc5_hvs_load_ctm(hvs, chan, ctm);
+			reg = SCALER5_OLEDOFFS_ENB;
+		} else if (stopped) {
+			reg = 0;
+		} else if (reg & SCALER5_OLEDOFFS_ENB) {
+			/* As for DISPBKGND_GAMMA, clearing the enable while the
+			 * channel is running can stall it. The closest S0.9 gets
+			 * to an identity matrix leaves 8 bit values unchanged, but
+			 * not deeper ones, so only use it until the next modeset.
+			 */
+			vc5_hvs_load_ctm(hvs, chan, &vc5_identity_ctm);
+		}
+		HVS_WRITE(SCALER5_OLEDOFFS(chan), reg);
+		break;
+
+	case VC4_GEN_6_C:
+		if (ctm)
+			vc6c_hvs_load_ctm(hvs, chan, ctm);
+		HVS_WRITE(SCALER6C_CFC2_NL_CSC_CTRL(chan),
+			  ctm ? SCALER6C_CFC2_NL_CSC_CTRL_MA_EN : 0);
+
+		reg = HVS_READ(SCALER6_DISPX_CTRL1(chan));
+		reg &= ~SCALER6_DISPX_CTRL1_CSC_EN;
+		if (ctm)
+			reg |= SCALER6_DISPX_CTRL1_CSC_EN;
+		HVS_WRITE(SCALER6_DISPX_CTRL1(chan), reg);
+		break;
+
+	case VC4_GEN_6_D:
+		if (state->gamma_lut)
+			vc6_hvs_update_gamma_lut(crtc);
+		if (ctm)
+			vc6d_hvs_load_ctm(hvs, chan, ctm);
+		vc6d_hvs_enable_colour(hvs, chan, state->gamma_lut, ctm);
+		break;
+
+	default:
+		break;
+	}
 }
 
 static void vc4_hvs_irq_enable_eof(struct vc4_hvs *hvs,
@@ -988,6 +1395,9 @@ static int vc4_hvs_init_channel(struct vc4_hvs *hvs, struct drm_crtc *crtc,
 	HVS_WRITE(SCALER_DISPCTRLX(chan), SCALER_DISPCTRLX_RESET);
 	HVS_WRITE(SCALER_DISPCTRLX(chan), 0);
 
+	if (vc4->gen == VC4_GEN_5)
+		vc4_hvs_update_colour(hvs, crtc, true);
+
 	/* Turn on the scaler, which will wait for vstart to start
 	 * compositing.
 	 * When feeding the transposer, we should operate in oneshot
@@ -1014,11 +1424,11 @@ static int vc4_hvs_init_channel(struct vc4_hvs *hvs, struct drm_crtc *crtc,
 
 	HVS_WRITE(SCALER_DISPCTRLX(chan), dispctrl);
 
-	dispbkgndx &= ~SCALER_DISPBKGND_GAMMA;
+	if (vc4->gen == VC4_GEN_4)
+		dispbkgndx |= SCALER_DISPBKGND_GAMMA;
 	dispbkgndx &= ~SCALER_DISPBKGND_INTERLACE;
 
 	HVS_WRITE(SCALER_DISPBKGNDX(chan), dispbkgndx |
-		  ((vc4->gen == VC4_GEN_4) ? SCALER_DISPBKGND_GAMMA : 0) |
 		  (interlace ? SCALER_DISPBKGND_INTERLACE : 0));
 
 	/* Reload the LUT, since the SRAMs would have been disabled if
@@ -1065,6 +1475,8 @@ static int vc6_hvs_init_channel(struct vc4_hvs *hvs, struct drm_crtc *crtc,
 		  (oneshot ? SCALER6_DISPX_CTRL0_ONESHOT : 0) |
 		  VC4_SET_FIELD(vdisplay - 1,
 				SCALER6_DISPX_CTRL0_LINES));
+
+	vc4_hvs_update_colour(hvs, crtc, false);
 
 	drm_dev_exit(idx);
 
@@ -1141,6 +1553,28 @@ void vc4_hvs_stop_channel(struct vc4_hvs *hvs, unsigned int chan)
 		__vc4_hvs_stop_channel(hvs, chan);
 }
 
+static int vc5_hvs_colour_atomic_check(struct vc4_dev *vc4,
+				       struct drm_crtc_state *crtc_state)
+{
+	/* S0.9 on GEN_5, otherwise 2 integer bits. */
+	u64 ctm_max = vc4->gen == VC4_GEN_5 ? BIT_ULL(32) : BIT_ULL(34) - 1;
+	unsigned int i;
+
+	if (crtc_state->ctm) {
+		struct drm_color_ctm *ctm = crtc_state->ctm->data;
+
+		for (i = 0; i < ARRAY_SIZE(ctm->matrix); i++)
+			if ((ctm->matrix[i] & ~BIT_ULL(63)) > ctm_max)
+				return -EINVAL;
+	}
+
+	/* GEN_6_D applies gamma before the matrix, rather than after. */
+	if (vc4->gen == VC4_GEN_6_D && crtc_state->gamma_lut && crtc_state->ctm)
+		return -EINVAL;
+
+	return 0;
+}
+
 int vc4_hvs_atomic_check(struct drm_crtc *crtc, struct drm_atomic_state *state)
 {
 	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
@@ -1157,6 +1591,18 @@ int vc4_hvs_atomic_check(struct drm_crtc *crtc, struct drm_atomic_state *state)
 	 */
 	if (hweight32(crtc_state->connector_mask) > 1)
 		return -EINVAL;
+
+	/* The LUT is copied into fixed size arrays. */
+	if (crtc_state->gamma_lut &&
+	    drm_color_lut_size(crtc_state->gamma_lut) != crtc->gamma_size)
+		return -EINVAL;
+
+	if (vc4->gen > VC4_GEN_4) {
+		int ret = vc5_hvs_colour_atomic_check(vc4, crtc_state);
+
+		if (ret)
+			return ret;
+	}
 
 	drm_atomic_crtc_state_for_each_plane_state(plane, plane_state, crtc_state) {
 		u32 plane_dlist_count = vc4_plane_dlist_size(plane_state);
@@ -1411,21 +1857,34 @@ void vc4_hvs_atomic_flush(struct drm_crtc *crtc,
 	}
 
 	if (crtc->state->color_mgmt_changed) {
-		u32 dispbkgndx = HVS_READ(SCALER_DISPBKGNDX(channel));
+		if (vc4->gen == VC4_GEN_4) {
+			u32 dispbkgndx = HVS_READ(SCALER_DISPBKGNDX(channel));
 
-		WARN_ON_ONCE(vc4->gen > VC4_GEN_5);
+			if (crtc->state->gamma_lut) {
+				vc4_hvs_update_gamma_lut(hvs, vc4_crtc);
+				dispbkgndx |= SCALER_DISPBKGND_GAMMA;
+			} else {
+				unsigned int i;
 
-		if (crtc->state->gamma_lut) {
-			vc4_hvs_update_gamma_lut(hvs, vc4_crtc);
-			dispbkgndx |= SCALER_DISPBKGND_GAMMA;
+				/* Unsetting DISPBKGND_GAMMA skips the gamma lut step
+				 * in hardware, which is the same as a linear lut that
+				 * DRM expects us to use in absence of a user lut.
+				 *
+				 * vc4_hvs_init_channel() runs after this on a
+				 * modeset, and enables the stored lut, so make it
+				 * linear.
+				 */
+				for (i = 0; i < crtc->gamma_size; i++) {
+					vc4_crtc->lut_r[i] = i;
+					vc4_crtc->lut_g[i] = i;
+					vc4_crtc->lut_b[i] = i;
+				}
+				dispbkgndx &= ~SCALER_DISPBKGND_GAMMA;
+			}
+			HVS_WRITE(SCALER_DISPBKGNDX(channel), dispbkgndx);
 		} else {
-			/* Unsetting DISPBKGND_GAMMA skips the gamma lut step
-			 * in hardware, which is the same as a linear lut that
-			 * DRM expects us to use in absence of a user lut.
-			 */
-			dispbkgndx &= ~SCALER_DISPBKGND_GAMMA;
+			vc4_hvs_update_colour(hvs, crtc, false);
 		}
-		HVS_WRITE(SCALER_DISPBKGNDX(channel), dispbkgndx);
 	}
 
 	if (debug_dump_regs) {
@@ -1593,6 +2052,8 @@ int vc4_hvs_debugfs_init(struct drm_minor *minor)
 	if (vc4->gen >= VC4_GEN_6_C) {
 		drm_debugfs_add_file(drm, "hvs_dlists", vc6_hvs_debugfs_dlist, NULL);
 		drm_debugfs_add_file(drm, "hvs_upm", vc6_hvs_debugfs_upm_allocs, NULL);
+		if (vc4->gen >= VC4_GEN_6_D)
+			drm_debugfs_add_file(drm, "gamma", vc6_hvs_debugfs_gamma, NULL);
 	} else {
 		drm_debugfs_add_file(drm, "hvs_dlists", vc4_hvs_debugfs_dlist, NULL);
 	}
