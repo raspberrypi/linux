@@ -64,6 +64,11 @@ static pm_callback_t __rpm_get_callback(struct device *dev, size_t cb_offset)
 static int rpm_resume(struct device *dev, int rpmflags);
 static int rpm_suspend(struct device *dev, int rpmflags);
 
+bool pm_runtime_has_resume_callback(struct device *dev)
+{
+	return !!RPM_GET_CALLBACK(dev, runtime_resume);
+}
+
 /**
  * update_pm_runtime_accounting - Update the time accounting of power states
  * @dev: Device to update the accounting for
