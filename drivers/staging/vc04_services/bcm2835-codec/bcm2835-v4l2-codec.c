@@ -3603,8 +3603,6 @@ static int bcm2835_codec_release(struct file *file)
 		 __func__, ctx);
 
 	v4l2_fh_del(&ctx->fh, file);
-	v4l2_fh_exit(&ctx->fh);
-	v4l2_ctrl_handler_free(&ctx->hdl);
 	mutex_lock(&dev->dev_mutex);
 	v4l2_m2m_ctx_release(ctx->fh.m2m_ctx);
 
@@ -3612,6 +3610,15 @@ static int bcm2835_codec_release(struct file *file)
 		vchiq_mmal_component_finalise(dev->instance, ctx->component);
 
 	mutex_unlock(&dev->dev_mutex);
+
+	/*
+	 * v4l2_fh_exit() clears fh->vdev, which v4l2_event_queue_fh() derefs.
+	 * The VPU buffer callbacks queue EOS and source change events from
+	 * buffer_work_cb until the ports are disabled and the component is
+	 * gone, so the fh must outlive that teardown.
+	 */
+	v4l2_fh_exit(&ctx->fh);
+	v4l2_ctrl_handler_free(&ctx->hdl);
 	kfree(ctx);
 
 	atomic_dec(&dev->num_inst);
