@@ -1595,8 +1595,12 @@ unacct_error:
 		vm_unacct_memory(charged);
 
 abort_munmap:
+	if (vms.clear_ptes)
+		userfaultfd_unmap_abort(uf);
 	vms_abort_munmap_vmas(&vms, &mas_detach);
+	return error;
 gather_failed:
+	userfaultfd_unmap_abort(uf);
 	return error;
 }
 

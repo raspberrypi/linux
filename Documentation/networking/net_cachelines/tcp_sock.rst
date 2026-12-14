@@ -144,6 +144,7 @@ u32                           rcv_ooopack
 u32                           rcv_rtt_last_tsecr                                              
 struct                        rcv_rtt_est             -                   read_write          tcp_rcv_space_adjust,tcp_rcv_established
 struct                        rcvq_space              -                   read_write          tcp_rcv_space_adjust
+u32                           rcv_collapse_credit                         read_write          tcp_queue_rcv,tcp_data_queue_ofo,tcp_prune_queue
 struct                        mtu_probe                                                       
 u32                           plb_rehash                                                      
 u32                           mtu_info                                                        

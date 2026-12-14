@@ -610,6 +610,7 @@ int __init efi_reuse_config(u64 tables, int nr_tables)
 
 		if (!efi_guidcmp(guid, SMBIOS_TABLE_GUID))
 			((efi_config_table_64_t *)p)->table = data->smbios;
+
 		p += sz;
 	}
 	early_memunmap(tablep, nr_tables * sz);

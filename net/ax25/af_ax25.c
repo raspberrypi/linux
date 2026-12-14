@@ -1247,6 +1247,26 @@ out:
 /*
  *	FIXME: nonblock behaviour looks like it may have a bug.
  */
+/*
+ * A listener queues its pending connections on sk_receive_queue, at the
+ * head, each skb owned by the new socket; data for this socket is owned by
+ * it. A socket that stopped listening, through connect() or its device
+ * going down, may still hold pending connections there.
+ */
+static bool ax25_pending_connection(struct sock *sk)
+{
+	struct sk_buff *skb;
+	unsigned long flags;
+	bool pending;
+
+	spin_lock_irqsave(&sk->sk_receive_queue.lock, flags);
+	skb = skb_peek(&sk->sk_receive_queue);
+	pending = skb && skb->sk != sk;
+	spin_unlock_irqrestore(&sk->sk_receive_queue.lock, flags);
+
+	return pending;
+}
+
 static int __must_check ax25_connect(struct socket *sock,
 	struct sockaddr *uaddr, int addr_len, int flags)
 {
@@ -1299,6 +1319,15 @@ static int __must_check ax25_connect(struct socket *sock,
 
 	if (sk->sk_state == TCP_ESTABLISHED && sk->sk_type == SOCK_SEQPACKET) {
 		err = -EISCONN;	/* No reconnect on a seqpacket socket */
+		goto out_release;
+	}
+
+	/*
+	 * Not on a listener, nor while connections it took are still queued:
+	 * recvmsg() would then hand one of them to the caller as data.
+	 */
+	if (sk->sk_state == TCP_LISTEN || ax25_pending_connection(sk)) {
+		err = -EINVAL;
 		goto out_release;
 	}
 
@@ -1792,7 +1821,14 @@ static int ax25_recvmsg(struct socket *sock, struct msghdr *msg, size_t size,
 	 * 	This works for seqpacket too. The receiver has ordered the
 	 *	queue for us! We do one quick check first though
 	 */
-	if (sk->sk_type == SOCK_SEQPACKET && sk->sk_state != TCP_ESTABLISHED) {
+	/*
+	 * Data that arrived before the link was closed can still be read:
+	 * the peer often sends its last message just before DISC. A listening
+	 * socket queues its pending connections there: never read those.
+	 */
+	if (sk->sk_type == SOCK_SEQPACKET && sk->sk_state != TCP_ESTABLISHED &&
+	    (skb_queue_empty(&sk->sk_receive_queue) ||
+	     ax25_pending_connection(sk))) {
 		err =  -ENOTCONN;
 		goto out;
 	}

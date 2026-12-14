@@ -1233,6 +1233,7 @@ static int l2cap_sock_recvmsg(struct socket *sock, struct msghdr *msg,
 {
 	struct sock *sk = sock->sk;
 	struct l2cap_pinfo *pi = l2cap_pi(sk);
+	struct l2cap_conn *conn;
 	int err;
 
 	lock_sock(sk);
@@ -1269,9 +1270,22 @@ static int l2cap_sock_recvmsg(struct socket *sock, struct msghdr *msg,
 	    pi->chan->mode != L2CAP_MODE_EXT_FLOWCTL)
 		return err;
 
-	lock_sock(sk);
-
+	/* Returning credits must be serialized with the RX path. Once set,
+	 * chan->conn is held until the channel is destroyed.
+	 */
+	l2cap_chan_lock(pi->chan);
+	conn = pi->chan->conn;
+	if (conn) {
+		l2cap_chan_unlock(pi->chan);
+		mutex_lock(&conn->lock);
+		l2cap_chan_lock(pi->chan);
+	}
 	l2cap_publish_rx_avail(pi->chan);
+	l2cap_chan_unlock(pi->chan);
+	if (conn)
+		mutex_unlock(&conn->lock);
+
+	lock_sock(sk);
 
 	/* Attempt to put pending rx data in the socket buffer */
 	while (!list_empty(&pi->rx_busy)) {

@@ -28,6 +28,7 @@
 #include <linux/kobject.h>
 #include <linux/workqueue.h>
 #include <linux/sysfs.h>
+#include <net/net_namespace.h>
 
 struct idletimer_tg {
 	struct list_head entry;
@@ -310,6 +311,9 @@ static int idletimer_tg_checkentry(const struct xt_tgchk_param *par)
 
 	pr_debug("checkentry targinfo%s\n", info->label);
 
+	if (!net_eq(par->net, &init_net))
+		return -EOPNOTSUPP;
+
 	ret = idletimer_tg_helper(info);
 	if(ret < 0)
 	{
@@ -351,6 +355,9 @@ static int idletimer_tg_checkentry_v1(const struct xt_tgchk_param *par)
 	int ret;
 
 	pr_debug("checkentry targinfo%s\n", info->label);
+
+	if (!net_eq(par->net, &init_net))
+		return -EOPNOTSUPP;
 
 	if (info->send_nl_msg)
 		return -EOPNOTSUPP;
