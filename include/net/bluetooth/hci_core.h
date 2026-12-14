@@ -712,6 +712,7 @@ struct hci_conn {
 	__u8		pending_sec_level;
 	__u8		pin_length;
 	__u8		enc_key_size;
+	bool		enc_key_size_pending;
 	__u8		io_capability;
 	__u32		passkey_notify;
 	__u8		passkey_entered;

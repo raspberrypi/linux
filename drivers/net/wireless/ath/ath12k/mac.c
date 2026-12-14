@@ -7177,7 +7177,7 @@ static int ath12k_mac_op_sta_state(struct ieee80211_hw *hw,
 				ath12k_hw_warn(ah, "failed to verify assoc link setting with link id %u\n",
 					       link_id);
 				ret = -EINVAL;
-				goto exit;
+				goto free_unassign_link;
 			}
 
 			arsta->is_assoc_link = true;
@@ -7232,7 +7232,12 @@ static int ath12k_mac_op_sta_state(struct ieee80211_hw *hw,
 		if (ret) {
 			ath12k_hw_warn(ah, "unable to move link sta %d of sta %pM from state %d to %d",
 				       link_id, arsta->addr, old_state, new_state);
-			goto exit;
+
+			if (old_state == IEEE80211_STA_NOTEXIST &&
+			    new_state == IEEE80211_STA_NONE)
+				goto free_unassign_link;
+			else
+				goto exit;
 		}
 	}
 
@@ -7264,7 +7269,12 @@ static int ath12k_mac_op_sta_state(struct ieee80211_hw *hw,
 		ath12k_mac_ml_station_remove(ahvif, ahsta);
 
 	ret = 0;
+	goto exit;
 
+free_unassign_link:
+	ath12k_mac_free_unassign_link_sta(ah, ahsta, link_id);
+	if (sta->mlo)
+		ath12k_peer_ml_delete(ah, sta);
 exit:
 	/* update the state if everything went well */
 	if (!ret)

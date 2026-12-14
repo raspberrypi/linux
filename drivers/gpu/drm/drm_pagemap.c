@@ -532,10 +532,10 @@ free_pages:
 		if (!page)
 			goto next_put;
 
+		order = folio_order(page_folio(page));
+
 		put_page(page);
 		mpfn[i] = 0;
-
-		order = folio_order(page_folio(page));
 
 next_put:
 		i += NR_PAGES(order);
