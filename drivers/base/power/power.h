@@ -131,6 +131,8 @@ extern void wakeup_source_sysfs_remove(struct wakeup_source *ws);
 
 extern int pm_wakeup_source_sysfs_add(struct device *parent);
 
+extern bool pm_runtime_callbacks_exist(struct device *dev);
+
 #else /* !CONFIG_PM_SLEEP */
 
 static inline void device_pm_sleep_init(struct device *dev) {}
@@ -159,6 +161,8 @@ static inline int pm_wakeup_source_sysfs_add(struct device *parent)
 {
 	return 0;
 }
+
+static inline bool pm_runtime_callbacks_exist(struct device *dev) { return false; }
 
 #endif /* !CONFIG_PM_SLEEP */
 
