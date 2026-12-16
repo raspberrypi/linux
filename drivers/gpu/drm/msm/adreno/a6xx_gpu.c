@@ -2305,6 +2305,10 @@ static int a6xx_gmu_pm_suspend(struct msm_gpu *gpu)
 		for (i = 0; i < gpu->nr_rings; i++)
 			a6xx_gpu->shadow[i] = 0;
 
+	if (gpu->nr_rings > 1)
+		for (i = 0; i < gpu->nr_rings; i++)
+			memset(a6xx_gpu->preempt[i], 0, a6xx_gpu->preempt_bo[i]->size);
+
 	gpu->suspend_count++;
 
 	return 0;
@@ -2343,6 +2347,10 @@ static int a6xx_pm_suspend(struct msm_gpu *gpu)
 	if (a6xx_gpu->shadow_bo)
 		for (i = 0; i < gpu->nr_rings; i++)
 			a6xx_gpu->shadow[i] = 0;
+
+	if (gpu->nr_rings > 1)
+		for (i = 0; i < gpu->nr_rings; i++)
+			memset(a6xx_gpu->preempt[i], 0, a6xx_gpu->preempt_bo[i]->size);
 
 	gpu->suspend_count++;
 
