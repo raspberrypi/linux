@@ -90,7 +90,8 @@
 		6_25_inch_a = <&dsi_panel>, "compatible=waveshare,6.25-dsi-touch-a",
 			      <&dsi_panel>, "keep-power-in-suspend",
 			      <&touch>, "compatible=sitronix,st7123",
-			      <&touch>, "reg:0=0x5a";
+			      <&touch>, "reg:0=0x5a",
+			      <&touch>, "reset-gpio:8=1";
 		7_0_inch_a = <&dsi_panel>, "compatible=waveshare,7.0-dsi-touch-a";
 		7_0_inch_b = <&dsi_panel>, "compatible=waveshare,7.0-dsi-touch-b";
 		7_0_inch_c = <&dsi_panel>, "compatible=waveshare,7.0-dsi-touch-c";
