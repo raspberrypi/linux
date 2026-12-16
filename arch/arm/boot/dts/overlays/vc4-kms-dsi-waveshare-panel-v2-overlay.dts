@@ -29,6 +29,7 @@
 				compatible = "goodix,gt9271";
 				reg = <0x5d>;
 				reset-gpio = <&display_mcu 9 GPIO_ACTIVE_HIGH>;
+				panel = <&dsi_panel>;
 			};
 		};
 	};
@@ -87,8 +88,9 @@
 		5_0_inch_b = <&dsi_panel>, "compatible=waveshare,5.0-dsi-touch-b";
 		5_5_inch_a = <&dsi_panel>, "compatible=waveshare,5.5-dsi-touch-a";
 		6_25_inch_a = <&dsi_panel>, "compatible=waveshare,6.25-dsi-touch-a",
+			      <&dsi_panel>, "keep-power-in-suspend",
 			      <&touch>, "compatible=sitronix,st7123",
-			      <&touch>, "reg:0=0x55";
+			      <&touch>, "reg:0=0x5a";
 		7_0_inch_a = <&dsi_panel>, "compatible=waveshare,7.0-dsi-touch-a";
 		7_0_inch_b = <&dsi_panel>, "compatible=waveshare,7.0-dsi-touch-b";
 		7_0_inch_c = <&dsi_panel>, "compatible=waveshare,7.0-dsi-touch-c";
@@ -116,5 +118,6 @@
 		swapxy = <&touch>,"touchscreen-swapped-x-y?";
 		dsi0 = <&dsi_frag>, "target:0=",<&dsi0>,
 			   <&i2c_frag>, "target:0=",<&i2c_csi_dsi0>;
+		keep_power = <&dsi_panel>, "keep-power-in-suspend?";
 	};
 };
