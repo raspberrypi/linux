@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-2.0
+// Definitions for the OSA Electronics DACBerry ONE+ (DBO4018N)
+// PCM5142 with two onboard oscillators (clock provider for playback), play
+// LED, XSMT on GPIO22 and WM8804 S/PDIF transceiver (clock provider for the
+// S/PDIF input).
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target-path = "/";
+		__overlay__ {
+			dacberry_osc: dacberry_osc {
+				compatible = "hifiberry,dacpro-clk";
+				#clock-cells = <0>;
+			};
+		};
+	};
+
+	fragment@1 {
+		target = <&i2s_clk_consumer>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@2 {
+		target = <&i2c1>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			dacberry_dac: pcm5142@4d {
+				#sound-dai-cells = <0>;
+				compatible = "ti,pcm5142";
+				reg = <0x4d>;
+				clocks = <&dacberry_osc>;
+				AVDD-supply = <&vdd_3v3_reg>;
+				DVDD-supply = <&vdd_3v3_reg>;
+				CPVDD-supply = <&vdd_3v3_reg>;
+				status = "okay";
+			};
+
+			dacberry_spdif: wm8804@3b {
+				#sound-dai-cells = <0>;
+				compatible = "wlf,wm8804";
+				reg = <0x3b>;
+				PVDD-supply = <&vdd_3v3_reg>;
+				DVDD-supply = <&vdd_3v3_reg>;
+				status = "okay";
+			};
+		};
+	};
+
+	fragment@3 {
+		target = <&sound>;
+		dacberry: __overlay__ {
+			compatible = "osaelectronics,dacberry-oneplus";
+			i2s-controller = <&i2s_clk_consumer>;
+			osaelectronics,dac = <&dacberry_dac>;
+			osaelectronics,spdif = <&dacberry_spdif>;
+			mute-gpios = <&gpio 22 1>;	/* XSMT, active low */
+			status = "okay";
+		};
+	};
+
+	__overrides__ {
+		24db_digital_gain = <&dacberry>,"osaelectronics,24db-digital-gain?";
+		leds_off = <&dacberry>,"osaelectronics,leds-off?";
+		wm8804_addr = <&dacberry_spdif>,"reg:0";
+	};
+};

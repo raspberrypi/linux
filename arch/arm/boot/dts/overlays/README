@@ -1114,6 +1114,38 @@ Load:   dtoverlay=cutiepi-panel
 Params: <None>
 
 
+Name:   dacberry-one
+Info:   Configures the OSA Electronics DACBerry ONE audio card (PCM5142 DAC
+        with optical/coaxial S/PDIF output and input through a WM8804)
+Load:   dtoverlay=dacberry-one,<param>
+Params: 24db_digital_gain       Allow gain to be applied via the PCM5142
+                                Digital volume control. (The default
+                                behaviour is that the Digital volume control
+                                is limited to a maximum of 0dB, ie. it can
+                                attenuate but not provide gain. With this
+                                parameter it allows up to 24dB of gain, and it
+                                is the responsibility of the user to choose a
+                                value that does not result in clipping.)
+
+
+Name:   dacberry-oneplus
+Info:   Configures the OSA Electronics DACBerry ONE+ audio card (PCM5142 DAC
+        with onboard clocks, optical/coaxial S/PDIF output and input through
+        a WM8804)
+Load:   dtoverlay=dacberry-oneplus,<param>=<val>
+Params: 24db_digital_gain       Allow gain to be applied via the PCM5142
+                                Digital volume control. (The default
+                                behaviour is that the Digital volume control
+                                is limited to a maximum of 0dB, ie. it can
+                                attenuate but not provide gain. With this
+                                parameter it allows up to 24dB of gain, and it
+                                is the responsibility of the user to choose a
+                                value that does not result in clipping.)
+        leds_off                If set, the play LED stays off at all times.
+        wm8804_addr             I2C address of the WM8804, selected with SJ2
+                                (0x3b or 0x3a, default 0x3b).
+
+
 Name:   dacberry400
 Info:   Configures the dacberry400 add on soundcard
 Load:   dtoverlay=dacberry400
