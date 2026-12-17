@@ -321,4 +321,17 @@ config SND_DACBERRY400
 	help
 	  Say Y or M if you want to add support for tlv320aic3x add-on
 
+config SND_DACBERRY_ONE
+	tristate "Support for OSA Electronics DACBerry ONE and ONE+"
+	depends on I2C
+	select SND_SOC_PCM512x_I2C
+	select SND_SOC_WM8804_I2C
+	select COMMON_CLK_HIFIBERRY_DACPRO
+	help
+	  Say Y or M if you want to add support for the OSA Electronics
+	  DACBerry ONE and DACBerry ONE+ sound cards. Both have a PCM5142
+	  DAC and a WM8804 S/PDIF transceiver: playback goes to the analogue
+	  and the S/PDIF outputs at the same time, and capture records the
+	  S/PDIF input. The ONE+ adds onboard clocks and a play LED.
+
 endmenu
