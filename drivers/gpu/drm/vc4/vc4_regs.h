@@ -527,6 +527,12 @@
 # define SCALER_OLEDCOEF2_R_TO_B_MASK           VC4_MASK(9, 0)
 # define SCALER_OLEDCOEF2_R_TO_B_SHIFT          0
 
+#define SCALER5_OLEDOFFS(x)			(0x00000080 + (x) * 0x10)
+# define SCALER5_OLEDOFFS_ENB			BIT(28)
+#define SCALER5_OLEDCOEF0(x)			(0x00000084 + (x) * 0x10)
+#define SCALER5_OLEDCOEF1(x)			(0x00000088 + (x) * 0x10)
+#define SCALER5_OLEDCOEF2(x)			(0x0000008c + (x) * 0x10)
+
 /* Slave addresses for DMAing from HVS composition output to other
  * devices.  The top bits are valid only in !FIFO32 mode.
  */
@@ -587,6 +593,7 @@
 	(SCALER6_DISP0_CTRL1 + ((x) * (SCALER6_DISP1_CTRL1 - SCALER6_DISP0_CTRL1))) : \
 	(SCALER6D_DISP0_CTRL1 + ((x) * (SCALER6D_DISP1_CTRL1 - SCALER6D_DISP0_CTRL1))))
 # define SCALER6_DISPX_CTRL1_BGENB		BIT(8)
+# define SCALER6_DISPX_CTRL1_CSC_EN		BIT(2)
 # define SCALER6_DISPX_CTRL1_INTLACE		BIT(0)
 
 #define SCALER6_DISP0_BGND			0x00000038
@@ -760,6 +767,59 @@
 #define SCALER6D_DISP2_RUN			0x000001a0
 #define SCALER6D_QOS2				0x000001a4
 #define SCALER6D_PROF2				0x000001a8
+
+#define SCALER6D_DITHERGAMMA			0x00000500
+# define SCALER6D_DITHERGAMMA_GAMMA(chan)	BIT(7 + (chan) * 8)
+# define SCALER6D_DITHERGAMMA_CSC(chan)		BIT(6 + (chan) * 8)
+
+#define SCALER6D_DISPX_CSC(x)			(0x00000400 + (x) * 0x40)
+#define SCALER6D_DISPX_CSC_MAT0(x, row)		(SCALER6D_DISPX_CSC(x) + (row) * 0x10)
+# define SCALER6D_CSC_MAT0_OFFS_MASK		VC4_MASK(28, 16)
+# define SCALER6D_CSC_MAT0_OFFS_SHIFT		16
+# define SCALER6D_CSC_MAT0_RY_MASK		VC4_MASK(15, 0)
+# define SCALER6D_CSC_MAT0_RY_SHIFT		0
+#define SCALER6D_DISPX_CSC_MAT1(x, row)		(SCALER6D_DISPX_CSC(x) + (row) * 0x10 + 0x4)
+# define SCALER6D_CSC_MAT1_GU_MASK		VC4_MASK(31, 16)
+# define SCALER6D_CSC_MAT1_GU_SHIFT		16
+# define SCALER6D_CSC_MAT1_BV_MASK		VC4_MASK(15, 0)
+# define SCALER6D_CSC_MAT1_BV_SHIFT		0
+#define SCALER6D_DISPX_CSC_CLAMP(x, row)	(SCALER6D_DISPX_CSC(x) + (row) * 0x10 + 0x8)
+# define SCALER6D_CSC_CLAMP_HIGH_MASK		VC4_MASK(31, 20)
+# define SCALER6D_CSC_CLAMP_HIGH_SHIFT		20
+# define SCALER6D_CSC_CLAMP_LOW_MASK		VC4_MASK(15, 4)
+# define SCALER6D_CSC_CLAMP_LOW_SHIFT		4
+#define SCALER6D_DISPX_CSC_CFG(x)		(SCALER6D_DISPX_CSC(x) + 0xc)
+
+/* Per display colour format conversion on 2712C0. */
+#define SCALER6C_CFC2(x)			(0x00008000 + (x) * 0x200)
+#define SCALER6C_CFC2_NL_CSC_CTRL(x)		(SCALER6C_CFC2(x) + 0x0)
+# define SCALER6C_CFC2_NL_CSC_CTRL_MA_EN	BIT(15)
+#define SCALER6C_CFC2_MA_LSHF(x)		(SCALER6C_CFC2(x) + 0x4)
+#define SCALER6C_CFC2_MA_COEFF(x, row, col)	(SCALER6C_CFC2(x) + 0x8 + ((row) * 4 + (col)) * 4)
+
+/* Gamma PWL for each channel. 16 points for each of 4 colour channels (alpha
+ * only on channel 2). 8 bytes per entry, offsets first, then gradient:
+ *   Y = GRAD * X + C
+ *
+ * Values for X and C are left justified, and vary depending on the width of
+ * the HVS channel:
+ *    8-bit pipeline: X uses [31:24], C is U8.8 format, and GRAD is U4.8.
+ *   12-bit pipeline: X uses [31:20], C is U12.4 format, and GRAD is U4.8.
+ *
+ * The 3 HVS channels start at 0x400 offsets (ie chan 1 starts at 0x2400, and
+ * chan 2 at 0x2800).
+ */
+#define SCALER6D_DSPGAMMA_NUM_POINTS		16
+#define SCALER5_DSPGAMMA_START			0x00002000
+#define SCALER5_DSPGAMMA_CHAN_OFFSET		0x400
+#define SCALER6D_DSPGAMMA_START			0x00008800
+#define SCALER6D_DSPGAMMA_CHAN_OFFSET		0x200
+# define SCALER6D_DSPGAMMA_OFF_X_MASK		VC4_MASK(31, 20)
+# define SCALER6D_DSPGAMMA_OFF_X_SHIFT		20
+# define SCALER6D_DSPGAMMA_OFF_C_MASK		VC4_MASK(15, 0)
+# define SCALER6D_DSPGAMMA_OFF_C_SHIFT		0
+# define SCALER6D_DSPGAMMA_GRAD_MASK		VC4_MASK(11, 0)
+# define SCALER6D_DSPGAMMA_GRAD_SHIFT		0
 
 #define SCALER6(x) ((hvs->vc4->gen == VC4_GEN_6_C) ? SCALER6_ ## x : SCALER6D_ ## x)
 

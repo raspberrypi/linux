@@ -492,7 +492,7 @@ static void vc4_atomic_commit_tail(struct drm_atomic_state *state)
 
 	drm_atomic_helper_commit_modeset_disables(dev, state);
 
-	if (vc4->gen <= VC4_GEN_5)
+	if (vc4->gen == VC4_GEN_4)
 		vc4_ctm_commit(vc4, state);
 
 	if (!vc4->firmware_kms) {
@@ -1134,15 +1134,18 @@ vc4_core_clock_atomic_check(struct drm_atomic_state *state)
 static int
 vc4_atomic_check(struct drm_device *dev, struct drm_atomic_state *state)
 {
+	struct vc4_dev *vc4 = to_vc4_dev(dev);
 	int ret;
 
 	ret = vc4_pv_muxing_atomic_check(dev, state);
 	if (ret)
 		return ret;
 
-	ret = vc4_ctm_atomic_check(dev, state);
-	if (ret < 0)
-		return ret;
+	if (vc4->gen == VC4_GEN_4) {
+		ret = vc4_ctm_atomic_check(dev, state);
+		if (ret < 0)
+			return ret;
+	}
 
 	ret = drm_atomic_helper_check(dev, state);
 	if (ret)
