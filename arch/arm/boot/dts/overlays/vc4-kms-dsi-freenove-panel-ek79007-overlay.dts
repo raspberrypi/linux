@@ -1,0 +1,135 @@
+/*
+ * Device tree overlay for the Freenove FNK0118C 7" MIPI-DSI panel
+ * (EK79007 glass, 1024x600) on Raspberry Pi 5.
+ *
+ * Drivers:
+ *   freenove-panel-regulator   compatible "freenove,panel-mcu"
+ *       On-panel MCU at I2C 0x45. Mask registers 0x94/0x95 become a
+ *       GPIO controller; 0x96 becomes the backlight. Bits used here:
+ *       0 AVDD, 1 LCD_RESET, 2 BL_EN, 4 IOVCC, 8/9 VCC.
+ *
+ *   panel-freenove-ek79007     compatible "freenove,ek79007-7inch-c"
+ *       DSI panel driver: sequences the MCU supplies, then sends the
+ *       EK79007 init set. Timing 1024x600 at 51.7 MHz.
+ *
+ * Wiring:
+ *   SoC --- 2-lane MIPI DSI, video mode ---> EK79007 glass
+ *   SoC --- I2C ---+--- on-panel MCU @ 0x45 (supplies, reset, backlight)
+ *                  +--- GT911 touch     @ 0x5d
+ *
+ * Default: FNK0118C on DSI1 / i2c_csi_dsi. Raspberry Pi 5 only.
+ *
+ *   dtoverlay=vc4-kms-v3d
+ *   dtoverlay=vc4-kms-dsi-freenove-panel-ek79007
+ *   # equivalent: ...,fnk0118c,dsi1
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	/*
+	 * fragment@0: I2C on the DSI connector.
+	 * Default is DSI1 / i2c_csi_dsi; dsi0 moves host and bus together.
+	 */
+	i2c_frag: fragment@0 {
+		target = <&i2c_csi_dsi>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			panel_mcu: panel-mcu@45 {
+				compatible = "freenove,panel-mcu";
+				reg = <0x45>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				/* bit 2 = BL_EN; self-reference after gpiochip registers */
+				enable-gpios = <&panel_mcu 2 0>;
+			};
+
+			touch: goodix@5d {
+				compatible = "goodix,gt911";
+				reg = <0x5d>;
+				touchscreen-size-x = <1024>;
+				touchscreen-size-y = <600>;
+				/*
+				 * GT911 shares MCU bit 4 (IOVCC). Naming that rail as
+				 * the touch supply defers goodix probe until the MCU
+				 * driver has registered it and raised IOVCC, so a cold
+				 * boot does not fall back to the chip's 4096 default.
+				 * Both property names cover different goodix builds.
+				 */
+				power-supply = <&panel_mcu>;
+				vddio-supply = <&panel_mcu>;
+			};
+		};
+	};
+
+	dsi_frag: fragment@1 {
+		target = <&dsi1>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			port {
+				dsi_out: endpoint {
+					remote-endpoint = <&panel_in>;
+				};
+			};
+
+			panel: dsi_panel@0 {
+				reg = <0>;
+				compatible = "freenove,ek79007-7inch-c";
+
+				reset-gpios = <&panel_mcu 1 0>;
+				iovcc-gpios = <&panel_mcu 4 0>;
+				avdd-gpios = <&panel_mcu 0 0>;
+				backlight = <&panel_mcu>;
+
+				port {
+					panel_in: endpoint {
+						remote-endpoint = <&dsi_out>;
+					};
+				};
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&i2c0if>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@3 {
+		target = <&i2c0mux>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	__overrides__ {
+		/* product id; default panel already matches FNK0118C */
+		fnk0118c = <&panel>, "compatible=freenove,ek79007-7inch-c",
+			   <&touch>, "touchscreen-size-x:0=1024",
+			   <&touch>, "touchscreen-size-y:0=600";
+		/* move host and I2C to DSI0 */
+		dsi0 = <&dsi_frag>, "target:0=", <&dsi0>,
+		       <&i2c_frag>, "target:0=", <&i2c_csi_dsi0>;
+		/* deliberate no-op: DSI1 is already the default target */
+		dsi1 = <&dsi_frag>, "target:0=", <&dsi1>,
+		       <&i2c_frag>, "target:0=", <&i2c_csi_dsi>;
+		disable_touch = <&touch>, "status=disabled";
+		rotation = <&panel>, "rotation:0";
+		invx = <&touch>, "touchscreen-inverted-x?";
+		invy = <&touch>, "touchscreen-inverted-y?";
+		swapxy = <&touch>, "touchscreen-swapped-x-y?";
+		sizex = <&touch>, "touchscreen-size-x:0";
+		sizey = <&touch>, "touchscreen-size-y:0";
+	};
+};

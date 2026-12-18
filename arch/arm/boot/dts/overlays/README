@@ -6171,6 +6171,24 @@ Params: rotation                Display rotation {0,90,180,270} (default 270)
         i2c1                    Use i2c-1
         i2c4                    Use i2c-4 (specialized for CM5)
 
+Name:   vc4-kms-dsi-freenove-panel-ek79007
+Info:   Enable the Freenove FNK0118C 7" DSI touchscreen (EK79007, 1024x600).
+        Includes the Goodix GT911 touchscreen driver.
+        Supported on Raspberry Pi 5 only.
+        Requires: vc4-kms-v3d
+Load:   dtoverlay=vc4-kms-dsi-freenove-panel-ek79007,<param>
+Params: fnk0118c                Freenove FNK0118C 7" 1024x600 (default)
+        dsi0                    Use DSI0 and i2c_csi_dsi0 (rather than
+                                the default DSI1 and i2c_csi_dsi)
+        dsi1                    Use DSI1 and i2c_csi_dsi (default; no-op)
+        disable_touch           Disable the touch controller
+        rotation                Set the panel orientation property
+        invx                    Touchscreen inverted x axis
+        invy                    Touchscreen inverted y axis
+        swapxy                  Touchscreen swapped x y axis
+        sizex                   Touchscreen size x (default 1024)
+        sizey                   Touchscreen size y (default 600)
+
 
 Name:   vc4-kms-dsi-generic
 Info:   Enable a generic DSI display under KMS.
