@@ -1848,4 +1848,16 @@ config REGULATOR_EDATEC_PANEL
 	  Say Y or M here if your system uses an EDATEC 101c/070c display panel.
 	  Otherwise, say N.
 
+config REGULATOR_FREENOVE_PANEL
+	tristate "Freenove DSI panel MCU regulator/backlight"
+	depends on I2C
+	depends on OF
+	depends on GPIOLIB
+	depends on BACKLIGHT_CLASS_DEVICE
+	select REGMAP_I2C
+	help
+	  Say Y here if you want to enable support for the I2C MCU found on
+	  the Freenove FNK0118C 7-inch DSI panel. It provides GPIOs for
+	  power/reset and a PWM-based backlight.
+
 endif
