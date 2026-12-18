@@ -93,7 +93,7 @@
 
 	fragment@210 {
 		target = <&pca_base>;
-		__dormant__ {
+		base_irq6: __dormant__ {
 			interrupt-parent = <&gpio>;
 			interrupts = <6 2>;		/* IRQ_TYPE_EDGE_FALLING */
 			pinctrl-names = "default";
@@ -103,7 +103,7 @@
 
 	fragment@212 {
 		target = <&pca_base>;
-		__dormant__ {
+		base_irq38: __dormant__ {
 			interrupt-parent = <&gpio>;
 			interrupts = <38 2>;		/* IPC2300 CM5 */
 			pinctrl-names = "default";
@@ -113,7 +113,7 @@
 
 	fragment@213 {
 		target = <&pca_base>;
-		__dormant__ {
+		base_irq44: __dormant__ {
 			interrupt-parent = <&gpio>;
 			interrupts = <44 2>;		/* IPC2300 CM4 */
 			pinctrl-names = "default";
@@ -123,7 +123,7 @@
 
 	fragment@214 {
 		target = <&pca_base>;
-		__dormant__ {
+		base_irq7: __dormant__ {
 			interrupt-parent = <&gpio>;
 			interrupts = <7 2>;		/* PLC2010 */
 			pinctrl-names = "default";
@@ -210,7 +210,7 @@
 
 	fragment@410 {
 		target = <&pca_exp>;
-		__dormant__ {
+		exp8x8y_irq: __dormant__ {
 			interrupt-parent = <&gpio>;
 			interrupts = <10 2>;		/* EXP8X8Y */
 			pinctrl-names = "default";
@@ -220,7 +220,7 @@
 
 	fragment@411 {
 		target = <&pca_exp>;
-		__dormant__ {
+		exp4x4y_irq: __dormant__ {
 			interrupt-parent = <&gpio>;
 			interrupts = <4 2>;		/* EXP4X4Y */
 			pinctrl-names = "default";
@@ -251,6 +251,18 @@
 	__overrides__ {
 		addr = <&pca_base>, "reg:0";
 		exp_addr = <&pca_exp>, "reg:0";
+		base_irq_pin = <&base_irq6>, "interrupts:0",
+			       <&pca_irq6>, "brcm,pins:0",
+			       <&base_irq38>, "interrupts:0",
+			       <&pca_irq38>, "brcm,pins:0",
+			       <&base_irq44>, "interrupts:0",
+			       <&pca_irq44>, "brcm,pins:0",
+			       <&base_irq7>, "interrupts:0",
+			       <&pca_irq7>, "brcm,pins:0";
+		exp_irq_pin = <&exp8x8y_irq>, "interrupts:0",
+			      <&pca_irq10>, "brcm,pins:0",
+			      <&exp4x4y_irq>, "interrupts:0",
+			      <&pca_irq4>, "brcm,pins:0";
 		ipc3100 = <0>, "+0+200+210+310";
 		ipc2100 = <0>, "+0+200+210+310",
 			  <&i2c_frag>, "target:0=", <&i2c_csi_dsi>;
