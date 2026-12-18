@@ -214,3 +214,4 @@ obj-$(CONFIG_REGULATOR_WM8994) += wm8994-regulator.o
 obj-$(CONFIG_REGULATOR_EDATEC_PANEL) += edatec-panel-regulator.o
 
 ccflags-$(CONFIG_REGULATOR_DEBUG) += -DDEBUG
+obj-$(CONFIG_REGULATOR_FREENOVE_PANEL) += freenove-panel-regulator.o
