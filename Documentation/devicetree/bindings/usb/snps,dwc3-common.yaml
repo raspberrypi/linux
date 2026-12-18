@@ -224,6 +224,13 @@ properties:
       avoid -EPROTO errors with usbhid on some devices (Hikey 970).
     type: boolean
 
+  snps,dis-sprs-ctrl-trans-quirk:
+    description:
+      When set, clear GUCTL.SPRSCTRLTRANSEN, so that in host mode the
+      controller can schedule more than one transaction of a control
+      transfer in a microframe.
+    type: boolean
+
   snps,gfladj-refclk-lpm-sel-quirk:
     description:
       When set, run the SOF/ITP counter based on ref_clk.

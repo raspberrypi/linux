@@ -1531,6 +1531,12 @@ static int dwc3_core_init(struct dwc3 *dwc)
 		dwc3_writel(dwc, DWC3_GUCTL1, reg);
 	}
 
+	if (dwc->dis_sprs_ctrl_trans_quirk) {
+		reg = dwc3_readl(dwc, DWC3_GUCTL);
+		reg &= ~DWC3_GUCTL_SPRSCTRLTRANSEN;
+		dwc3_writel(dwc, DWC3_GUCTL, reg);
+	}
+
 	dwc3_config_threshold(dwc);
 
 	/*
@@ -1924,6 +1930,9 @@ static void dwc3_get_properties(struct dwc3 *dwc)
 
 	dwc->dis_split_quirk = device_property_read_bool(dev,
 				"snps,dis-split-quirk");
+
+	dwc->dis_sprs_ctrl_trans_quirk = device_property_read_bool(dev,
+				"snps,dis-sprs-ctrl-trans-quirk");
 
 	dwc->power_off_in_suspend = device_property_read_bool(dev,
 				"snps,power-off-in-s2ram");
