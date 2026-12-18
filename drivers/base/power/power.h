@@ -22,7 +22,6 @@ extern void pm_runtime_init(struct device *dev);
 extern void pm_runtime_reinit(struct device *dev);
 extern void pm_runtime_remove(struct device *dev);
 extern u64 pm_runtime_active_time(struct device *dev);
-extern bool pm_runtime_has_resume_callback(struct device *dev);
 
 #define WAKE_IRQ_DEDICATED_ALLOCATED	BIT(0)
 #define WAKE_IRQ_DEDICATED_MANAGED	BIT(1)
@@ -132,6 +131,8 @@ extern void wakeup_source_sysfs_remove(struct wakeup_source *ws);
 
 extern int pm_wakeup_source_sysfs_add(struct device *parent);
 
+extern bool pm_runtime_callbacks_exist(struct device *dev);
+
 #else /* !CONFIG_PM_SLEEP */
 
 static inline void device_pm_sleep_init(struct device *dev) {}
@@ -160,6 +161,8 @@ static inline int pm_wakeup_source_sysfs_add(struct device *parent)
 {
 	return 0;
 }
+
+static inline bool pm_runtime_callbacks_exist(struct device *dev) { return false; }
 
 #endif /* !CONFIG_PM_SLEEP */
 
