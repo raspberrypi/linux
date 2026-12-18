@@ -1317,6 +1317,16 @@ Params: addr                    I2C address for primary PCA9535 GPIO expander
         exp_addr                I2C address for secondary PCA9535 GPIO
                                 expander on i2c_arm (default 0x27)
 
+        base_irq_pin            GPIO number for the primary expander's
+                                active-low interrupt. Defaults to the pin
+                                selected by the board configuration. Applies
+                                only to boards that configure a primary IRQ.
+
+        exp_irq_pin             GPIO number for the expansion expander's
+                                active-low interrupt. Defaults to GPIO10 for
+                                8-input/8-output and GPIO4 for 4-input/4-output
+                                configurations, including combined boards.
+
         ipc3100                 Enable configuration for IPC3100 board
                                 (CM5, i2c_csi_dsi0, PCA int GPIO6)
 
