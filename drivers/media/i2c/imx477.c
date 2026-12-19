@@ -2197,7 +2197,7 @@ static int imx477_probe(struct i2c_client *client)
 	/* This needs the pm runtime to be registered. */
 	ret = imx477_init_controls(imx477);
 	if (ret)
-		goto error_power_off;
+		goto error_pm;
 
 	/* Initialize subdev */
 	imx477->sd.internal_ops = &imx477_internal_ops;
@@ -2232,9 +2232,10 @@ error_media_entity:
 error_handler_free:
 	imx477_free_controls(imx477);
 
-error_power_off:
+error_pm:
 	pm_runtime_disable(&client->dev);
 	pm_runtime_put_noidle(&client->dev);
+error_power_off:
 	imx477_power_off(&client->dev);
 
 	return ret;
