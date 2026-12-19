@@ -4566,6 +4566,13 @@ Params: pin                     Output pin (default 18) - see table
         clock                   PWM clock frequency (informational)
 
 
+Name:   pwm-4chan
+Info:   Enable all four RP1 PWM0 outputs on GPIO 12, 13, 18, 19
+        (Raspberry Pi 5 only)
+Load:   dtoverlay=pwm-4chan,<param>=<val>
+Params: clock                   PWM clock frequency (default 50000000)
+
+
 Name:   pwm-fan
 Info:   Configure a PWM GPIO pin to control a cooling fan.
 Load:   dtoverlay=pwm-fan,<param>=<val>
