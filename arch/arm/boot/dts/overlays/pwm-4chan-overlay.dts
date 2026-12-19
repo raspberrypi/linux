@@ -1,0 +1,29 @@
+/dts-v1/;
+/plugin/;
+
+/*
+ * Enable all four RP1 PWM0 outputs on GPIO 12, 13, 18, 19
+ */
+
+/ {
+  compatible = "brcm,bcm2712";
+
+  fragment@0 {
+    target = <&gpio>;
+    __overlay__ {
+      pwm_pins: pwm_pins {
+        function = "pwm0";
+        pins = "gpio12", "gpio13", "gpio18", "gpio19";
+      };
+    };
+  };
+
+  fragment@1 {
+    target = <&rp1_pwm0>;
+    frag1: __overlay__ {
+      pinctrl-names = "default";
+      pinctrl-0 = <&pwm_pins>;
+      status = "okay";
+    };
+  };
+};
