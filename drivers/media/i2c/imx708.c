@@ -990,6 +990,7 @@ static int imx708_set_analogue_gain(struct imx708 *imx708, unsigned int val)
 
 static int imx708_set_frame_length(struct imx708 *imx708, unsigned int val)
 {
+	unsigned int old_shift = imx708->long_exp_shift;
 	int ret = 0;
 
 	imx708->long_exp_shift = 0;
@@ -1002,6 +1003,10 @@ static int imx708_set_frame_length(struct imx708 *imx708, unsigned int val)
 	cci_write(imx708->cci, IMX708_REG_FRAME_LENGTH, val, &ret);
 	cci_write(imx708->cci, IMX708_LONG_EXP_SHIFT_REG,
 		  imx708->long_exp_shift, &ret);
+
+	/* The exposure register is scaled by the shift too: rewrite it */
+	if (!ret && imx708->long_exp_shift != old_shift)
+		ret = imx708_set_exposure(imx708, imx708->exposure->val);
 
 	return ret;
 }
