@@ -245,6 +245,7 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
 	proto-codec.dtbo \
 	pwm.dtbo \
 	pwm-2chan.dtbo \
+	pwm-4chan.dtbo \
 	pwm-fan.dtbo \
 	pwm-gpio.dtbo \
 	pwm-gpio-fan.dtbo \

@@ -4566,6 +4566,11 @@ Params: pin                     Output pin (default 18) - see table
         clock                   PWM clock frequency (informational)
 
 
+Name:   pwm-4chan
+Info:   Enable all four RP1 PWM0 outputs on GPIO 12, 13, 18, 19
+Load:   dtoverlay=pwm-4chan
+
+
 Name:   pwm-fan
 Info:   Configure a PWM GPIO pin to control a cooling fan.
 Load:   dtoverlay=pwm-fan,<param>=<val>
