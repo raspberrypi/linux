@@ -2435,6 +2435,8 @@ void brcmf_p2p_ifp_removed(struct brcmf_if *ifp, bool locked)
 
 	brcmf_dbg(INFO, "P2P: device interface removed\n");
 	vif = ifp->vif;
+	if (!vif)
+		return;
 	cfg = wdev_to_cfg(&vif->wdev);
 	cfg->p2p.bss_idx[P2PAPI_BSSCFG_DEVICE].vif = NULL;
 	if (!locked) {
