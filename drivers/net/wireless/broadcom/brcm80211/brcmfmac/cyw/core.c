@@ -116,7 +116,7 @@ int brcmf_cyw_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 	struct brcmf_cfg80211_vif *vif;
 	s32 err = 0;
 	bool ack = false;
-	__le16 hw_ch;
+	u32 chanspec;
 	struct brcmf_mf_params_le *mf_params;
 	u32 mf_params_len;
 	s32 ready;
@@ -147,16 +147,21 @@ int brcmf_cyw_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 	mf_params->frame_control = mgmt->frame_control;
 
 	if (chan) {
-		hw_ch = cpu_to_le16(chan->hw_value);
+		struct brcmu_chan ch = {
+			.chnum = ieee80211_frequency_to_channel(chan->center_freq),
+			.bw = BRCMU_CHAN_BW_20,
+		};
+
+		cfg->d11inf.encchspec(&ch);
+		chanspec = ch.chspec;
 	} else {
-		err = brcmf_fil_cmd_data_get(vif->ifp, BRCMF_C_GET_CHANNEL,
-					     &hw_ch, sizeof(hw_ch));
+		err = brcmf_fil_iovar_int_get(vif->ifp, "chanspec", &chanspec);
 		if (err) {
-			bphy_err(drvr, "unable to get current hw channel\n");
+			bphy_err(drvr, "unable to get current chanspec\n");
 			goto free;
 		}
 	}
-	mf_params->channel = hw_ch;
+	mf_params->channel = cpu_to_le16(chanspec);
 
 	memcpy(&mf_params->da[0], &mgmt->da[0], ETH_ALEN);
 	memcpy(&mf_params->bssid[0], &mgmt->bssid[0], ETH_ALEN);
@@ -164,7 +169,7 @@ int brcmf_cyw_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 	memcpy(mf_params->data, &buf[DOT11_MGMT_HDR_LEN],
 	       le16_to_cpu(mf_params->len));
 
-	brcmf_dbg(TRACE, "Auth frame, cookie=%d, fc=%04x, len=%d, channel=%d\n",
+	brcmf_dbg(TRACE, "Auth frame, cookie=%d, fc=%04x, len=%d, chanspec=0x%04x\n",
 		  le32_to_cpu(mf_params->packet_id),
 		  le16_to_cpu(mf_params->frame_control),
 		  le16_to_cpu(mf_params->len),
@@ -192,6 +197,7 @@ int brcmf_cyw_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 	}
 
 tx_status:
+	clear_bit(BRCMF_MGMT_TX_SEND_FRAME, &vif->mgmt_tx_status);
 	cfg80211_mgmt_tx_status(wdev, *cookie, buf, len, ack,
 				GFP_KERNEL);
 free:
