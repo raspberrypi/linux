@@ -473,7 +473,6 @@
 };
 
 &aon_intr {
-	interrupts = <GIC_SPI 96 IRQ_TYPE_EDGE_RISING>;
 	status = "disabled";
 };
 
