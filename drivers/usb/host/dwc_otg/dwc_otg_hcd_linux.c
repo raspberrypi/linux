@@ -807,6 +807,7 @@ static int dwc_otg_urb_enqueue(struct usb_hcd *hcd,
 	dwc_otg_hcd_t *dwc_otg_hcd = hcd_to_dwc_otg_hcd(hcd);
 	dwc_otg_hcd_urb_t *dwc_otg_urb;
 	int i;
+	int iso_count;
 	int alloc_bandwidth = 0;
 	uint8_t ep_type = 0;
 	uint32_t flags = 0;
@@ -842,9 +843,15 @@ static int dwc_otg_urb_enqueue(struct usb_hcd *hcd,
                 DWC_WARN("Wrong EP type - %d\n", usb_pipetype(urb->pipe));
 	}
 
+	/*
+	 * Only isochronous URBs own iso_frame_desc[] entries. Ignore the
+	 * field for other transfer types so that a bogus value cannot size
+	 * the allocation incorrectly or make the loop below write past it.
+	 */
+	iso_count = usb_pipeisoc(urb->pipe) ? urb->number_of_packets : 0;
+
         /* # of packets is often 0 - do we really need to call this then? */
-	dwc_otg_urb = dwc_otg_hcd_urb_alloc(dwc_otg_hcd,
-					    urb->number_of_packets,
+	dwc_otg_urb = dwc_otg_hcd_urb_alloc(dwc_otg_hcd, iso_count,
 					    mem_flags == GFP_ATOMIC ? 1 : 0);
 
 	if(dwc_otg_urb == NULL)
@@ -890,7 +897,7 @@ static int dwc_otg_urb_enqueue(struct usb_hcd *hcd,
 				   urb->setup_packet,
 				   urb->setup_dma, flags, urb->interval);
 
-	for (i = 0; i < urb->number_of_packets; ++i) {
+	for (i = 0; i < iso_count; ++i) {
 		dwc_otg_hcd_urb_set_iso_desc_params(dwc_otg_urb, i,
 						    urb->
 						    iso_frame_desc[i].offset,
