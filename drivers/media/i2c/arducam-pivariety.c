@@ -67,6 +67,7 @@ struct pivariety {
 	struct media_pad pad;
 
 	struct v4l2_mbus_config_mipi_csi2 bus;
+	s64 link_frequency;
 	struct clk *xclk;
 	u32 xclk_freq;
 
@@ -1195,6 +1196,7 @@ static int pivariety_enum_controls(struct pivariety *pivariety)
 	struct v4l2_ctrl_handler *ctrl_hdlr = &pivariety->ctrl_handler;
 	struct v4l2_fwnode_device_properties props;
 	struct v4l2_ctrl **ctrl = pivariety->ctrls;
+	struct v4l2_ctrl *link_freq;
 	int ret, index, num_ctrls;
 	u32 id, min, max, def, step;
 
@@ -1206,7 +1208,11 @@ static int pivariety_enum_controls(struct pivariety *pivariety)
 	v4l2_dbg(1, debug, sd, "%s: num_ctrls = %d\n",
 		 __func__, num_ctrls);
 
-	ret = v4l2_ctrl_handler_init(ctrl_hdlr, num_ctrls);
+	/*
+	 * Reserve room for the link frequency control and the two optional
+	 * controls added by v4l2_ctrl_new_fwnode_properties().
+	 */
+	ret = v4l2_ctrl_handler_init(ctrl_hdlr, num_ctrls + 3);
 	if (ret)
 		return ret;
 
@@ -1285,6 +1291,14 @@ static int pivariety_enum_controls(struct pivariety *pivariety)
 
 	pivariety_write(pivariety, CTRL_INDEX_REG, 0);
 
+	link_freq = v4l2_ctrl_new_int_menu(ctrl_hdlr, NULL,
+					   V4L2_CID_LINK_FREQ, 0, 0,
+					   &pivariety->link_frequency);
+	if (!link_freq)
+		goto err;
+
+	link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+
 	ret = v4l2_fwnode_device_parse(&client->dev, &props);
 	if (ret)
 		goto err;
@@ -1324,6 +1338,13 @@ static int pivariety_parse_dt(struct pivariety *pivariety, struct device *dev)
 	}
 
 	pivariety->bus = ep_cfg.bus.mipi_csi2;
+
+	if (!ep_cfg.nr_of_link_frequencies) {
+		dev_err(dev, "link-frequency property not found in DT\n");
+		goto error_out;
+	}
+
+	pivariety->link_frequency = ep_cfg.link_frequencies[0];
 
 	ret = 0;
 
