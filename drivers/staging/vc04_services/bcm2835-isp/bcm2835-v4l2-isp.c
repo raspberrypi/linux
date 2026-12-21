@@ -791,8 +791,19 @@ static int bcm2835_isp_s_ctrl(struct v4l2_ctrl *ctrl)
 		v4l2_ls = (struct bcm2835_isp_lens_shading *)ctrl->p_new.p_u8;
 		struct dma_buf *dmabuf = dma_buf_get(v4l2_ls->dmabuf);
 
-		if (dmabuf != dev->last_ls_dmabuf)
+		if (dmabuf != dev->last_ls_dmabuf) {
 			ret = map_ls_table(dev, dmabuf, v4l2_ls);
+		} else {
+			/*
+			 * Same table buffer, but the grid layout and other
+			 * parameters may have changed.  Keep the mapped
+			 * vcsm-cma handle while updating the rest.
+			 */
+			u32 handle = dev->ls.mem_handle_table;
+
+			memcpy(&dev->ls, v4l2_ls, sizeof(dev->ls));
+			dev->ls.mem_handle_table = handle;
+		}
 
 		if (!ret && dev->ls.mem_handle_table)
 			/*
