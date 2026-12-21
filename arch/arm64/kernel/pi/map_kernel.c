@@ -189,6 +189,7 @@ static void __init remap_idmap_for_lpa2(void)
 
 	create_init_idmap(init_idmap_pg_dir, mask);
 	dsb(ishst);
+	isb();
 
 	/* switch back to the updated initial ID map */
 	set_ttbr0_for_lpa2((u64)init_idmap_pg_dir);

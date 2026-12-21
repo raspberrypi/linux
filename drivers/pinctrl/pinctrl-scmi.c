@@ -12,9 +12,11 @@
 #include <linux/module.h>
 #include <linux/mod_devicetable.h>
 #include <linux/of.h>
+#include <linux/overflow.h>
 #include <linux/scmi_protocol.h>
 #include <linux/slab.h>
 #include <linux/types.h>
+#include <linux/units.h>
 
 #include <linux/pinctrl/machine.h>
 #include <linux/pinctrl/pinconf.h>
@@ -244,11 +246,8 @@ static int pinctrl_scmi_map_pinconf_type(enum pin_config_param param,
 	case PIN_CONFIG_INPUT_ENABLE:
 		*type = SCMI_PIN_INPUT_MODE;
 		break;
-	case PIN_CONFIG_INPUT_SCHMITT:
-		*type = SCMI_PIN_INPUT_SCHMITT;
-		break;
 	case PIN_CONFIG_INPUT_SCHMITT_ENABLE:
-		*type = SCMI_PIN_INPUT_MODE;
+		*type = SCMI_PIN_INPUT_SCHMITT;
 		break;
 	case PIN_CONFIG_MODE_LOW_POWER:
 		*type = SCMI_PIN_LOW_POWER_MODE;
@@ -303,6 +302,16 @@ static int pinctrl_scmi_pinconf_get(struct pinctrl_dev *pctldev,
 		return -ENOTSUPP;
 	if (ret)
 		return ret;
+
+	if (!config_value && type >= SCMI_PIN_BIAS_BUS_HOLD &&
+	    type <= SCMI_PIN_DRIVE_PUSH_PULL)
+		return -EINVAL;
+
+	if (config_type == PIN_CONFIG_DRIVE_STRENGTH) {
+		if (config_value % MILLI)
+			return -EINVAL;
+		config_value /= MILLI;
+	}
 
 	*config = pinconf_to_config_packed(config_type, config_value);
 
@@ -371,6 +380,19 @@ static int pinctrl_scmi_pinconf_set(struct pinctrl_dev *pctldev,
 			goto free_config;
 		}
 		p_config_value[i] = pinconf_to_config_argument(configs[i]);
+		if (param == PIN_CONFIG_BIAS_BUS_HOLD ||
+		    param == PIN_CONFIG_BIAS_DISABLE ||
+		    param == PIN_CONFIG_BIAS_HIGH_IMPEDANCE ||
+		    param == PIN_CONFIG_DRIVE_OPEN_DRAIN ||
+		    param == PIN_CONFIG_DRIVE_OPEN_SOURCE ||
+		    param == PIN_CONFIG_DRIVE_PUSH_PULL)
+			p_config_value[i] = 1;
+
+		if (param == PIN_CONFIG_DRIVE_STRENGTH &&
+		    check_mul_overflow(p_config_value[i], MILLI, &p_config_value[i])) {
+			ret = -EINVAL;
+			goto free_config;
+		}
 	}
 
 	ret = pinctrl_ops->settings_conf(pmx->ph, pin, PIN_TYPE, num_configs,
@@ -414,6 +436,19 @@ static int pinctrl_scmi_pinconf_group_set(struct pinctrl_dev *pctldev,
 		}
 
 		p_config_value[i] = pinconf_to_config_argument(configs[i]);
+		if (param == PIN_CONFIG_BIAS_BUS_HOLD ||
+		    param == PIN_CONFIG_BIAS_DISABLE ||
+		    param == PIN_CONFIG_BIAS_HIGH_IMPEDANCE ||
+		    param == PIN_CONFIG_DRIVE_OPEN_DRAIN ||
+		    param == PIN_CONFIG_DRIVE_OPEN_SOURCE ||
+		    param == PIN_CONFIG_DRIVE_PUSH_PULL)
+			p_config_value[i] = 1;
+
+		if (param == PIN_CONFIG_DRIVE_STRENGTH &&
+		    check_mul_overflow(p_config_value[i], MILLI, &p_config_value[i])) {
+			ret = -EINVAL;
+			goto free_config;
+		}
 	}
 
 	ret = pinctrl_ops->settings_conf(pmx->ph, group, GROUP_TYPE,
@@ -455,6 +490,16 @@ static int pinctrl_scmi_pinconf_group_get(struct pinctrl_dev *pctldev,
 		return -ENOTSUPP;
 	if (ret)
 		return ret;
+
+	if (!config_value && type >= SCMI_PIN_BIAS_BUS_HOLD &&
+	    type <= SCMI_PIN_DRIVE_PUSH_PULL)
+		return -EINVAL;
+
+	if (config_type == PIN_CONFIG_DRIVE_STRENGTH) {
+		if (config_value % MILLI)
+			return -EINVAL;
+		config_value /= MILLI;
+	}
 
 	*config = pinconf_to_config_packed(config_type, config_value);
 

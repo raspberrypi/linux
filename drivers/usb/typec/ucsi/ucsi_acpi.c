@@ -77,11 +77,34 @@ static int ucsi_acpi_poll_cci(struct ucsi *ucsi, u32 *cci)
 	return ucsi_acpi_read_cci(ucsi, cci);
 }
 
+static const struct dmi_system_id ucsi_acpi_dell_xps[] = {
+	{
+		.ident = "Dell XPS",
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "Dell Inc."),
+			DMI_MATCH(DMI_PRODUCT_NAME, "XPS"),
+		},
+	},
+	{ }
+};
+
 static int ucsi_acpi_read_message_in(struct ucsi *ucsi, void *val, size_t val_len)
 {
 	struct ucsi_acpi *ua = ucsi_get_drvdata(ucsi);
 
 	memcpy(val, ua->base + UCSI_MESSAGE_IN, val_len);
+
+	if (UCSI_COMMAND(ua->cmd) == UCSI_GET_CAPABILITY &&
+	    val_len >= offsetofend(struct ucsi_capability, features) &&
+	    dmi_first_match(ucsi_acpi_dell_xps)) {
+		struct ucsi_capability *cap = val;
+
+		if (cap->features & UCSI_CAP_ALT_MODE_DETAILS) {
+			dev_warn(ucsi->dev,
+				 "Firmware bug: broken altmode details reporting, disabling\n");
+			cap->features &= ~UCSI_CAP_ALT_MODE_DETAILS;
+		}
+	}
 
 	return 0;
 }
@@ -215,6 +238,13 @@ static const struct dmi_system_id ucsi_acpi_quirks[] = {
 		.matches = {
 			DMI_MATCH(DMI_SYS_VENDOR, "Acer"),
 			DMI_MATCH(DMI_PRODUCT_NAME, "Nitro ANV15-41"),
+		},
+		.driver_data = (void *)&ucsi_acer_ops,
+	},
+	{
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "ASUSTeK COMPUTER INC."),
+			DMI_MATCH(DMI_BOARD_NAME, "GX650PI"),
 		},
 		.driver_data = (void *)&ucsi_acer_ops,
 	},
