@@ -910,6 +910,27 @@ static inline unsigned int get_bytesperline(int width, int height,
 	return (height * 3) >> 1;
 }
 
+static void bcm2835_codec_init_q_data(struct bcm2835_codec_ctx *ctx,
+				      struct bcm2835_codec_q_data *q_data,
+				      struct bcm2835_codec_fmt *fmt)
+{
+	struct bcm2835_codec_dev *dev = ctx->dev;
+
+	q_data->fmt = fmt;
+	q_data->crop_width = DEFAULT_WIDTH;
+	q_data->crop_height = DEFAULT_HEIGHT;
+	q_data->height = DEFAULT_HEIGHT;
+	q_data->bytesperline = get_bytesperline(DEFAULT_WIDTH, DEFAULT_HEIGHT,
+						fmt, dev->role);
+	q_data->sizeimage = get_sizeimage(q_data->bytesperline,
+					  q_data->crop_width, q_data->height,
+					  fmt);
+	q_data->aspect_ratio.numerator = 1;
+	q_data->aspect_ratio.denominator = 1;
+	q_data->field = V4L2_FIELD_NONE;
+	q_data->selection_set = false;
+}
+
 static void setup_mmal_port_format(struct bcm2835_codec_ctx *ctx,
 				   struct bcm2835_codec_q_data *q_data,
 				   struct vchiq_mmal_port *port)
@@ -2849,14 +2870,17 @@ static int bcm2835_codec_queue_setup(struct vb2_queue *vq,
 	struct bcm2835_codec_q_data *q_data;
 	struct vchiq_mmal_port *port;
 	unsigned int size;
+	int ret;
 
 	q_data = get_q_data(ctx, vq->type);
 	if (!q_data)
 		return -EINVAL;
 
-	if (!ctx->component)
-		if (bcm2835_codec_create_component(ctx))
-			return -EINVAL;
+	if (!ctx->component) {
+		ret = bcm2835_codec_create_component(ctx);
+		if (ret)
+			return ret;
+	}
 
 	port = get_port_data(ctx, vq->type);
 
@@ -3046,12 +3070,29 @@ static int bcm2835_codec_start_streaming(struct vb2_queue *q,
 	struct bcm2835_codec_ctx *ctx = vb2_get_drv_priv(q);
 	struct bcm2835_codec_dev *dev = ctx->dev;
 	struct bcm2835_codec_q_data *q_data = get_q_data(ctx, q->type);
-	struct vchiq_mmal_port *port = get_port_data(ctx, q->type);
+	struct vchiq_mmal_port *port;
+	struct vb2_v4l2_buffer *vbuf;
 	int ret = 0;
 
 	v4l2_dbg(1, debug, &ctx->dev->v4l2_dev, "%s: type: %d count %d\n",
 		 __func__, q->type, count);
 	q_data->sequence = 0;
+
+	/*
+	 * The component is released when both queues are stopped, so it may
+	 * have to be recreated here if the buffers were kept across the stop.
+	 */
+	if (!ctx->component) {
+		ret = bcm2835_codec_create_component(ctx);
+		if (ret) {
+			while ((vbuf = V4L2_TYPE_IS_OUTPUT(q->type) ?
+				v4l2_m2m_src_buf_remove(ctx->fh.m2m_ctx) :
+				v4l2_m2m_dst_buf_remove(ctx->fh.m2m_ctx)))
+				v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_QUEUED);
+			return ret;
+		}
+	}
+	port = get_port_data(ctx, q->type);
 
 	if (!ctx->component_enabled) {
 		ret = vchiq_mmal_component_enable(dev->instance,
@@ -3214,6 +3255,51 @@ static void bcm2835_codec_stop_streaming(struct vb2_queue *q)
 			v4l2_err(&ctx->dev->v4l2_dev, "%s: Failed enabling component, ret %d\n",
 				 __func__, ret);
 		ctx->component_enabled = false;
+	}
+
+	/*
+	 * Decoder re-initialisation on the same file handle: the stateful
+	 * decoder API allows stopping both queues and running the
+	 * Initialization sequence again, e.g. Chromium does this on every
+	 * MSE track switch.  Firmware video_decode keeps its stream state
+	 * across a component disable/enable and then sends no
+	 * MMAL_EVENT_FORMAT_CHANGED for the new stream, so no
+	 * V4L2_EVENT_SOURCE_CHANGE is ever queued.  Release the component
+	 * when both queues are stopped; the next REQBUFS or STREAMON creates
+	 * a fresh one, as after open().  Reset the CAPTURE format to the
+	 * open() default too, since a fresh component only reports a format
+	 * change when the stream differs from the port format and the next
+	 * stream may have the same resolution.
+	 */
+	if (dev->role == DECODE && ctx->component &&
+	    !vb2_is_streaming(v4l2_m2m_get_vq(ctx->fh.m2m_ctx,
+					      V4L2_TYPE_IS_OUTPUT(q->type) ?
+					      V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE :
+					      V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE))) {
+		struct bcm2835_codec_q_data *dst = &ctx->q_data[V4L2_M2M_DST];
+
+		/* output port may still be enabled for format change events */
+		if (ctx->component->output[0].enabled) {
+			ret = vchiq_mmal_port_disable(dev->instance,
+						      &ctx->component->output[0]);
+			if (ret)
+				v4l2_err(&ctx->dev->v4l2_dev, "%s: Failed disabling o/p port, ret %d\n",
+					 __func__, ret);
+		}
+		if (ctx->component_enabled) {
+			ret = vchiq_mmal_component_disable(dev->instance,
+							   ctx->component);
+			if (ret)
+				v4l2_err(&ctx->dev->v4l2_dev, "%s: Failed disabling component, ret %d\n",
+					 __func__, ret);
+			ctx->component_enabled = false;
+		}
+		vchiq_mmal_component_finalise(dev->instance, ctx->component);
+		ctx->component = NULL;
+		bcm2835_codec_init_q_data(ctx, dst, dst->fmt);
+		v4l2_dbg(1, debug, &ctx->dev->v4l2_dev,
+			 "%s: both queues stopped, component released\n",
+			 __func__);
 	}
 
 	if (V4L2_TYPE_IS_OUTPUT(q->type))
@@ -3379,38 +3465,10 @@ static int bcm2835_codec_open(struct file *file)
 		goto open_unlock;
 	}
 
-	ctx->q_data[V4L2_M2M_SRC].fmt = get_default_format(dev, false);
-	ctx->q_data[V4L2_M2M_DST].fmt = get_default_format(dev, true);
-
-	ctx->q_data[V4L2_M2M_SRC].crop_width = DEFAULT_WIDTH;
-	ctx->q_data[V4L2_M2M_SRC].crop_height = DEFAULT_HEIGHT;
-	ctx->q_data[V4L2_M2M_SRC].height = DEFAULT_HEIGHT;
-	ctx->q_data[V4L2_M2M_SRC].bytesperline =
-			get_bytesperline(DEFAULT_WIDTH, DEFAULT_HEIGHT,
-					 ctx->q_data[V4L2_M2M_SRC].fmt,
-					 dev->role);
-	ctx->q_data[V4L2_M2M_SRC].sizeimage =
-		get_sizeimage(ctx->q_data[V4L2_M2M_SRC].bytesperline,
-			      ctx->q_data[V4L2_M2M_SRC].crop_width,
-			      ctx->q_data[V4L2_M2M_SRC].height,
-			      ctx->q_data[V4L2_M2M_SRC].fmt);
-	ctx->q_data[V4L2_M2M_SRC].field = V4L2_FIELD_NONE;
-
-	ctx->q_data[V4L2_M2M_DST].crop_width = DEFAULT_WIDTH;
-	ctx->q_data[V4L2_M2M_DST].crop_height = DEFAULT_HEIGHT;
-	ctx->q_data[V4L2_M2M_DST].height = DEFAULT_HEIGHT;
-	ctx->q_data[V4L2_M2M_DST].bytesperline =
-			get_bytesperline(DEFAULT_WIDTH, DEFAULT_HEIGHT,
-					 ctx->q_data[V4L2_M2M_DST].fmt,
-					 dev->role);
-	ctx->q_data[V4L2_M2M_DST].sizeimage =
-		get_sizeimage(ctx->q_data[V4L2_M2M_DST].bytesperline,
-			      ctx->q_data[V4L2_M2M_DST].crop_width,
-			      ctx->q_data[V4L2_M2M_DST].height,
-			      ctx->q_data[V4L2_M2M_DST].fmt);
-	ctx->q_data[V4L2_M2M_DST].aspect_ratio.numerator = 1;
-	ctx->q_data[V4L2_M2M_DST].aspect_ratio.denominator = 1;
-	ctx->q_data[V4L2_M2M_DST].field = V4L2_FIELD_NONE;
+	bcm2835_codec_init_q_data(ctx, &ctx->q_data[V4L2_M2M_SRC],
+				  get_default_format(dev, false));
+	bcm2835_codec_init_q_data(ctx, &ctx->q_data[V4L2_M2M_DST],
+				  get_default_format(dev, true));
 
 	ctx->colorspace = V4L2_COLORSPACE_REC709;
 	ctx->bitrate = 10 * 1000 * 1000;
