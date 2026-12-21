@@ -78,14 +78,14 @@ static int audioinjector_octo_hw_params(struct snd_pcm_substream *substream,
 
 	// set codec DAI configuration
 	int ret = snd_soc_dai_set_fmt(snd_soc_rtd_to_codec(rtd, 0),
-			SND_SOC_DAIFMT_CBC_CFC|SND_SOC_DAIFMT_DSP_A|
+			SND_SOC_DAIFMT_BC_FC|SND_SOC_DAIFMT_DSP_A|
 			SND_SOC_DAIFMT_NB_NF);
 	if (ret < 0)
 		return ret;
 
 	// set cpu DAI configuration
 	ret = snd_soc_dai_set_fmt(snd_soc_rtd_to_cpu(rtd, 0),
-			SND_SOC_DAIFMT_CBP_CFP|SND_SOC_DAIFMT_I2S|
+			SND_SOC_DAIFMT_BC_FC|SND_SOC_DAIFMT_I2S|
 			SND_SOC_DAIFMT_NB_NF);
 	if (ret < 0)
 		return ret;
