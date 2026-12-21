@@ -1189,6 +1189,12 @@ static u32 xhci_get_port_status(struct usb_hcd *hcd,
 	if (raw_port_status & PORT_RESET)
 		status |= USB_PORT_STAT_RESET;
 
+	/* track connect and link error status when hub is polling */
+	if (!(raw_port_status & PORT_RESET)) {
+		port->link_inactive = (raw_port_status & PORT_PLS_MASK) == XDEV_INACTIVE;
+		port->connected = !!(raw_port_status & PORT_CONNECT);
+	}
+
 	/* USB2 and USB3 specific bits, including Port Link State */
 	if (hcd->speed >= HCD_USB3)
 		xhci_get_usb3_port_status(port, &status, raw_port_status);
