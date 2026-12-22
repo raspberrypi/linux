@@ -3321,6 +3321,9 @@ static int ov64a40_set_ctrl(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_LINK_FREQ:
 		ret = ov64a40_link_freq_config(ov64a40, ctrl->val);
 		break;
+	case V4L2_CID_HBLANK:
+		/* Read-only: the line length is programmed with the mode. */
+		break;
 	default:
 		dev_err(ov64a40->dev, "Unhandled control: %#x\n", ctrl->id);
 		ret = -EINVAL;
