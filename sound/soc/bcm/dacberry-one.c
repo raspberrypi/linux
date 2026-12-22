@@ -140,13 +140,13 @@ static int dacberry_set_provider(struct dacberry_priv *p, bool spdif)
 
 	/* the current provider lets go first: never two drivers on BCLK/LRCLK/MCLK */
 	if (spdif) {
-		ret = snd_soc_dai_set_fmt(p->dac_dai, fmt | SND_SOC_DAIFMT_CBC_CFC);
+		ret = snd_soc_dai_set_fmt(p->dac_dai, fmt | SND_SOC_DAIFMT_BC_FC);
 		if (!ret)
-			ret = snd_soc_dai_set_fmt(p->spdif_dai, fmt | SND_SOC_DAIFMT_CBP_CFP);
+			ret = snd_soc_dai_set_fmt(p->spdif_dai, fmt | SND_SOC_DAIFMT_BP_FP);
 	} else {
-		ret = snd_soc_dai_set_fmt(p->spdif_dai, fmt | SND_SOC_DAIFMT_CBC_CFC);
+		ret = snd_soc_dai_set_fmt(p->spdif_dai, fmt | SND_SOC_DAIFMT_BC_FC);
 		if (!ret)
-			ret = snd_soc_dai_set_fmt(p->dac_dai, fmt | SND_SOC_DAIFMT_CBP_CFP);
+			ret = snd_soc_dai_set_fmt(p->dac_dai, fmt | SND_SOC_DAIFMT_BP_FP);
 	}
 	return ret;
 }
