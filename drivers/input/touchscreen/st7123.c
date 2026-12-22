@@ -35,7 +35,6 @@
 #define ST7123_SWK_GESTURE_ID_NONE	0x00
 #define ST7123_SWK_GESTURE_FAIL		0xff
 
-#define ST7123_CHIP_ID_VALUE		0x83
 #define ST7123_MISC_COORD_CHKSUM	BIT(4)
 #define ST7123_MAX_SUPPORTED_TOUCHES	10
 #define ST7123_DEFAULT_MAX_TOUCHES	10
@@ -206,8 +205,7 @@ static int st7123_check_id(struct st7123_ts_data *ts)
 	if (ret)
 		return ret;
 
-	if (chip_id != ST7123_CHIP_ID_VALUE)
-		dev_warn(dev, "unexpected chip id 0x%02x\n", chip_id);
+	dev_dbg(dev, "chip id 0x%02x\n", chip_id);
 
 	return 0;
 }
@@ -218,13 +216,13 @@ static int st7123_wait_ready(struct st7123_ts_data *ts)
 	int ret;
 	int i;
 
-	for (i = 0; i < 5000; i++) {
+	for (i = 0; i < 10; i++) {
 		ret = st7123_read(ts, ST7123_STATUS_REG, &status,
 				  sizeof(status));
 		if (!ret && ((status & 0x0f) == 0x00 || (status & 0x0f) == 0x04))
 			return 0;
 
-		usleep_range(1000, 2000);
+		msleep(50);
 	}
 
 	return ret ?: -ETIMEDOUT;
@@ -446,7 +444,7 @@ static int st7123_probe(struct i2c_client *client)
 
 	ret = st7123_wait_ready(ts);
 	if (ret)
-		return dev_err_probe(dev, ret, "controller not ready\n");
+		return dev_err_probe(dev, -EPROBE_DEFER, "controller not ready\n");
 
 	ret = st7123_check_id(ts);
 	if (ret)
@@ -464,7 +462,11 @@ static int st7123_probe(struct i2c_client *client)
 	if (ret)
 		dev_warn(dev, "failed to read misc info: %d\n", ret);
 
-	input->name = "Sitronix ST7123 Touchscreen";
+	input->name = devm_kasprintf(dev, GFP_KERNEL,
+								"%s Sitronix ST7123 Touchscreen",
+								dev_name(dev));
+	if (!input->name)
+		return -ENOMEM;
 	input->id.bustype = BUS_I2C;
 	input->dev.parent = dev;
 	input_set_drvdata(input, ts);
