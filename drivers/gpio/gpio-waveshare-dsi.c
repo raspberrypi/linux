@@ -5,9 +5,11 @@
  */
 
 #include <linux/backlight.h>
+#include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/fb.h>
 #include <linux/gpio/driver.h>
+#include <linux/i2c.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/regmap.h>
@@ -31,10 +33,18 @@ enum {
 
 #define NUM_GPIO 16
 
+struct waveshare_gpio_info {
+	const struct regmap_config *regmap_config;
+	bool read_id;
+	unsigned int xfer_delay_us;
+};
+
 struct waveshare_gpio {
 	struct mutex dir_lock;
 	struct mutex pwr_lock;
+	struct mutex xfer_lock;		/* serialises register writes */
 	struct regmap *regmap;
+	const struct waveshare_gpio_info *info;
 	u16 poweron_state;
 
 	struct gpio_chip gc;
@@ -46,6 +56,23 @@ static const struct regmap_config waveshare_gpio_regmap_config = {
 	.max_register = REG_VERSION,
 };
 
+static const struct regmap_range freenove_fnk0118c_no_rd_ranges[] = {
+	regmap_reg_range(0, REG_VERSION),
+};
+
+static const struct regmap_access_table freenove_fnk0118c_rd_table = {
+	.no_ranges = freenove_fnk0118c_no_rd_ranges,
+	.n_no_ranges = ARRAY_SIZE(freenove_fnk0118c_no_rd_ranges),
+};
+
+/* Keeps debugfs from issuing repeated-start reads */
+static const struct regmap_config freenove_fnk0118c_regmap_config = {
+	.reg_bits = 8,
+	.val_bits = 8,
+	.max_register = REG_VERSION,
+	.rd_table = &freenove_fnk0118c_rd_table,
+};
+
 static int waveshare_gpio_get(struct waveshare_gpio *state, unsigned int offset)
 {
 	u16 pwr_state;
@@ -54,6 +81,20 @@ static int waveshare_gpio_get(struct waveshare_gpio *state, unsigned int offset)
 	pwr_state = state->poweron_state & BIT(offset);
 
 	return !!pwr_state;
+}
+
+static int waveshare_gpio_write(struct waveshare_gpio *state, unsigned int reg,
+				unsigned int val)
+{
+	int err;
+
+	guard(mutex)(&state->xfer_lock);
+
+	err = regmap_write(state->regmap, reg, val);
+	if (state->info->xfer_delay_us)
+		fsleep(state->info->xfer_delay_us);
+
+	return err;
 }
 
 static int waveshare_gpio_set(struct waveshare_gpio *state, unsigned int offset, int value)
@@ -71,9 +112,9 @@ static int waveshare_gpio_set(struct waveshare_gpio *state, unsigned int offset,
 
 	state->poweron_state = last_val;
 
-	err = regmap_write(state->regmap, REG_TP, last_val >> 8);
+	err = waveshare_gpio_write(state, REG_TP, last_val >> 8);
 	if (!err)
-		err = regmap_write(state->regmap, REG_LCD, last_val & 0xff);
+		err = waveshare_gpio_write(state, REG_LCD, last_val & 0xff);
 
 	return err;
 }
@@ -104,41 +145,17 @@ static int waveshare_gpio_update_status(struct backlight_device *bl)
 
 	waveshare_gpio_set(state, GPIO_BL_ENABLE, brightness);
 
-	return regmap_write(state->regmap, REG_PWM, brightness);
+	return waveshare_gpio_write(state, REG_PWM, brightness);
 }
 
 static const struct backlight_ops waveshare_gpio_bl = {
 	.update_status = waveshare_gpio_update_status,
 };
 
-static int waveshare_gpio_probe(struct i2c_client *i2c)
+static int waveshare_gpio_read_id(struct device *dev, struct regmap *regmap)
 {
-	struct backlight_properties props = {};
-	struct waveshare_gpio *state;
-	struct device *dev = &i2c->dev;
-	struct backlight_device *bl;
-	struct regmap *regmap;
 	unsigned int data;
 	int ret;
-
-	state = devm_kzalloc(dev, sizeof(*state), GFP_KERNEL);
-	if (!state)
-		return -ENOMEM;
-
-	ret = devm_mutex_init(dev, &state->dir_lock);
-	if (ret)
-		return ret;
-
-	ret = devm_mutex_init(dev, &state->pwr_lock);
-	if (ret)
-		return ret;
-
-	regmap = devm_regmap_init_i2c(i2c, &waveshare_gpio_regmap_config);
-	if (IS_ERR(regmap))
-		return dev_err_probe(dev, PTR_ERR(regmap), "Failed to allocate register map\n");
-
-	state->regmap = regmap;
-	i2c_set_clientdata(i2c, state);
 
 	ret = regmap_read(regmap, REG_ID, &data);
 	if (ret < 0)
@@ -157,6 +174,51 @@ static int waveshare_gpio_probe(struct i2c_client *i2c)
 		return dev_err_probe(dev, ret, "Failed to read register\n");
 
 	dev_dbg(dev, "waveshare panel mcu version = 0x%x\n", data);
+
+	return 0;
+}
+
+static int waveshare_gpio_probe(struct i2c_client *i2c)
+{
+	struct backlight_properties props = {};
+	struct waveshare_gpio *state;
+	struct device *dev = &i2c->dev;
+	struct backlight_device *bl;
+	struct regmap *regmap;
+	int ret;
+
+	state = devm_kzalloc(dev, sizeof(*state), GFP_KERNEL);
+	if (!state)
+		return -ENOMEM;
+
+	state->info = i2c_get_match_data(i2c);
+	if (!state->info)
+		return -ENODEV;
+
+	ret = devm_mutex_init(dev, &state->dir_lock);
+	if (ret)
+		return ret;
+
+	ret = devm_mutex_init(dev, &state->pwr_lock);
+	if (ret)
+		return ret;
+
+	ret = devm_mutex_init(dev, &state->xfer_lock);
+	if (ret)
+		return ret;
+
+	regmap = devm_regmap_init_i2c(i2c, state->info->regmap_config);
+	if (IS_ERR(regmap))
+		return dev_err_probe(dev, PTR_ERR(regmap), "Failed to allocate register map\n");
+
+	state->regmap = regmap;
+	i2c_set_clientdata(i2c, state);
+
+	if (state->info->read_id) {
+		ret = waveshare_gpio_read_id(dev, regmap);
+		if (ret)
+			return ret;
+	}
 
 	ret = waveshare_gpio_set(state, GPIO_TS_RESET, 1);
 	if (ret)
@@ -188,11 +250,31 @@ static int waveshare_gpio_probe(struct i2c_client *i2c)
 	return PTR_ERR_OR_ZERO(bl);
 }
 
+/* The Freenove MCU rejects repeated-start reads and needs >= 1 ms between transfers */
+static const struct waveshare_gpio_info freenove_fnk0118c_info = {
+	.regmap_config = &freenove_fnk0118c_regmap_config,
+	.xfer_delay_us = 1000,
+};
+
+static const struct waveshare_gpio_info waveshare_dsi_touch_info = {
+	.regmap_config = &waveshare_gpio_regmap_config,
+	.read_id = true,
+};
+
 static const struct of_device_id waveshare_gpio_dt_ids[] = {
-	{ .compatible = "waveshare,dsi-touch-gpio" },
+	{ .compatible = "freenove,fnk0118c", .data = &freenove_fnk0118c_info },
+	{ .compatible = "waveshare,dsi-touch-gpio", .data = &waveshare_dsi_touch_info },
 	{},
 };
 MODULE_DEVICE_TABLE(of, waveshare_gpio_dt_ids);
+
+/* For devices created without firmware description, e.g. through sysfs */
+static const struct i2c_device_id waveshare_gpio_i2c_ids[] = {
+	{ .name = "fnk0118c", .driver_data = (kernel_ulong_t)&freenove_fnk0118c_info },
+	{ .name = "dsi-touch-gpio", .driver_data = (kernel_ulong_t)&waveshare_dsi_touch_info },
+	{}
+};
+MODULE_DEVICE_TABLE(i2c, waveshare_gpio_i2c_ids);
 
 static struct i2c_driver waveshare_gpio_regulator_driver = {
 	.driver = {
@@ -200,6 +282,7 @@ static struct i2c_driver waveshare_gpio_regulator_driver = {
 		.of_match_table = of_match_ptr(waveshare_gpio_dt_ids),
 	},
 	.probe = waveshare_gpio_probe,
+	.id_table = waveshare_gpio_i2c_ids,
 };
 
 module_i2c_driver(waveshare_gpio_regulator_driver);
