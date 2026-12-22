@@ -4,18 +4,21 @@
 $id: http://devicetree.org/schemas/gpio/waveshare,dsi-touch-gpio.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Waveshare GPIO controller on DSI TOUCH panels
+title: Waveshare and compatible GPIO controllers on DSI touch panels
 
 maintainers:
   - Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
 
 description:
   Waveshare DSI TOUCH panel kits contain separate GPIO controller for toggling
-  power supplies and panel / touchscreen resets.
+  power supplies and panel / touchscreen resets. The Freenove FNK0118C panel
+  uses an MCU implementing the same register map.
 
 properties:
   compatible:
-    const: waveshare,dsi-touch-gpio
+    enum:
+      - freenove,fnk0118c
+      - waveshare,dsi-touch-gpio
 
   reg:
     maxItems: 1
