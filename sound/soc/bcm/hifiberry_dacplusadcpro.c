@@ -179,20 +179,20 @@ static int snd_rpi_hifiberry_dacplusadcpro_init(struct snd_soc_pcm_runtime *rtd)
 		// set DAC DAI configuration
 		ret = snd_soc_dai_set_fmt(snd_soc_rtd_to_codec(rtd, 0),
 				SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF
-			| SND_SOC_DAIFMT_CBP_CFP);
+			| SND_SOC_DAIFMT_BP_FP);
 		if (ret < 0)
 			return ret;
 
 		// set ADC DAI configuration
 		ret = snd_soc_dai_set_fmt(snd_soc_rtd_to_codec(rtd, 1),
 				SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF
-			| SND_SOC_DAIFMT_CBC_CFC);
+			| SND_SOC_DAIFMT_BC_FC);
 		if (ret < 0)
 			return ret;
 
 		// set CPU DAI configuration
 		ret = snd_soc_dai_set_fmt(snd_soc_rtd_to_cpu(rtd, 0),
-			SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_CBC_CFC);
+			SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_BC_FC);
 		if (ret < 0)
 			return ret;
 
