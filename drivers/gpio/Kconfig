@@ -826,8 +826,8 @@ config GPIO_WAVESHARE_DSI_TOUCH
 	select REGMAP_I2C
 	help
 	  Enable support for the GPIO and PWM controller found on Waveshare DSI
-	  TOUCH panel kits. It provides GPIOs (used for regulator control and
-          resets) and backlight support.
+	  TOUCH panel kits and on the Freenove FNK0118C panel. It provides GPIOs
+	  (used for regulator control and resets) and backlight support.
 
 config GPIO_WCD934X
 	tristate "Qualcomm Technologies Inc WCD9340/WCD9341 GPIO controller driver"
