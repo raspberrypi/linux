@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * vc4-kms-dsi-freenove-panel-ek79007-overlay.dts
+ *
+ * Freenove FNK0118C 7" 1024x600 MIPI-DSI touchscreen (EK79007, GT911)
+ */
+
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	i2c_frag: fragment@0 {
+		target = <&i2c_csi_dsi>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			panel_mcu: gpio@45 {
+				compatible = "freenove,panel-mcu";
+				reg = <0x45>;
+				gpio-controller;
+				#gpio-cells = <2>;
+			};
+
+			touch: touchscreen@5d {
+				compatible = "goodix,gt911";
+				reg = <0x5d>;
+				VDDIO-supply = <&panel_vdd>;
+				touchscreen-size-x = <1024>;
+				touchscreen-size-y = <600>;
+			};
+		};
+	};
+
+	dsi_frag: fragment@1 {
+		target = <&dsi1>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			port {
+				dsi_out: endpoint {
+					remote-endpoint = <&panel_in>;
+				};
+			};
+
+			panel: dsi_panel@0 {
+				reg = <0>;
+				compatible = "freenove,ek79007-7inch-c";
+				reset-gpios = <&panel_mcu 1 GPIO_ACTIVE_LOW>;
+				vdd-supply = <&panel_vdd>;
+				avdd-supply = <&panel_avdd>;
+				backlight = <&panel_mcu>;
+
+				port {
+					panel_in: endpoint {
+						remote-endpoint = <&dsi_out>;
+					};
+				};
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&i2c0if>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@3 {
+		target = <&i2c0mux>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@4 {
+		target-path = "/";
+		__overlay__ {
+			panel_vdd: fnk0118c_vdd@1 {
+				reg = <1>;
+				compatible = "regulator-fixed";
+				regulator-name = "fnk0118c_vdd_1";
+				gpio = <&panel_mcu 4 GPIO_ACTIVE_HIGH>;
+				enable-active-high;
+				startup-delay-us = <20000>;
+			};
+
+			panel_avdd: fnk0118c_avdd@1 {
+				reg = <1>;
+				compatible = "regulator-fixed";
+				regulator-name = "fnk0118c_avdd_1";
+				gpio = <&panel_mcu 0 GPIO_ACTIVE_HIGH>;
+				enable-active-high;
+				startup-delay-us = <20000>;
+			};
+		};
+	};
+
+	__overrides__ {
+		fnk0118c = <&panel>, "compatible=freenove,ek79007-7inch-c",
+			   <&touch>, "touchscreen-size-x:0=1024",
+			   <&touch>, "touchscreen-size-y:0=600";
+		dsi0 = <&dsi_frag>, "target:0=", <&dsi0>,
+		       <&i2c_frag>, "target:0=", <&i2c_csi_dsi0>,
+		       <&panel_vdd>, "reg:0=0",
+		       <&panel_vdd>, "regulator-name=fnk0118c_vdd_0",
+		       <&panel_avdd>, "reg:0=0",
+		       <&panel_avdd>, "regulator-name=fnk0118c_avdd_0";
+		dsi1 = <&dsi_frag>, "target:0=", <&dsi1>,
+		       <&i2c_frag>, "target:0=", <&i2c_csi_dsi>;
+		disable_touch = <&touch>, "status=disabled";
+		rotation = <&panel>, "rotation:0";
+		invx = <&touch>, "touchscreen-inverted-x?";
+		invy = <&touch>, "touchscreen-inverted-y?";
+		swapxy = <&touch>, "touchscreen-swapped-x-y?";
+		sizex = <&touch>, "touchscreen-size-x:0";
+		sizey = <&touch>, "touchscreen-size-y:0";
+	};
+};
