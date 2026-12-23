@@ -36,6 +36,7 @@ enum {
 struct waveshare_gpio_info {
 	const struct regmap_config *regmap_config;
 	bool read_id;
+	bool power_off_on_shutdown;
 	unsigned int xfer_delay_us;
 };
 
@@ -250,9 +251,25 @@ static int waveshare_gpio_probe(struct i2c_client *i2c)
 	return PTR_ERR_OR_ZERO(bl);
 }
 
+static void waveshare_gpio_shutdown(struct i2c_client *i2c)
+{
+	struct waveshare_gpio *state = i2c_get_clientdata(i2c);
+
+	if (!state->info->power_off_on_shutdown)
+		return;
+
+	guard(mutex)(&state->pwr_lock);
+	state->poweron_state = 0;
+
+	waveshare_gpio_write(state, REG_PWM, 0);
+	waveshare_gpio_write(state, REG_TP, 0);
+	waveshare_gpio_write(state, REG_LCD, 0);
+}
+
 /* The Freenove MCU rejects repeated-start reads and needs >= 1 ms between transfers */
 static const struct waveshare_gpio_info freenove_fnk0118c_info = {
 	.regmap_config = &freenove_fnk0118c_regmap_config,
+	.power_off_on_shutdown = true,
 	.xfer_delay_us = 1000,
 };
 
@@ -282,6 +299,7 @@ static struct i2c_driver waveshare_gpio_regulator_driver = {
 		.of_match_table = of_match_ptr(waveshare_gpio_dt_ids),
 	},
 	.probe = waveshare_gpio_probe,
+	.shutdown = waveshare_gpio_shutdown,
 	.id_table = waveshare_gpio_i2c_ids,
 };
 
