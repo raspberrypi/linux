@@ -192,6 +192,7 @@ int brcmf_cyw_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
 	}
 
 tx_status:
+	clear_bit(BRCMF_MGMT_TX_SEND_FRAME, &vif->mgmt_tx_status);
 	cfg80211_mgmt_tx_status(wdev, *cookie, buf, len, ack,
 				GFP_KERNEL);
 free:
