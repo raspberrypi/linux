@@ -426,6 +426,7 @@
 /* Global User Control Register*/
 #define DWC3_GUCTL_REFCLKPER_MASK		0xffc00000
 #define DWC3_GUCTL_REFCLKPER_SEL		22
+#define DWC3_GUCTL_SPRSCTRLTRANSEN		BIT(17)
 
 /* Global User Control Register 2 */
 #define DWC3_GUCTL2_RST_ACTBITLATER		BIT(14)
@@ -1186,6 +1187,8 @@ struct dwc3_glue_ops {
  *	3	- Reserved
  * @dis_metastability_quirk: set to disable metastability quirk.
  * @dis_split_quirk: set to disable split boundary.
+ * @dis_sprs_ctrl_trans_quirk: set to let the host schedule more than one
+ *			transaction of a control transfer in a microframe.
  * @enable_usb2_transceiver_delay: Set to insert a delay before the
  *			assertion of the TxValid signal during a HS Chirp.
  * @power_off_in_suspend: set if the controller is powered off during system
@@ -1443,6 +1446,7 @@ struct dwc3 {
 	unsigned		dis_metastability_quirk:1;
 
 	unsigned		dis_split_quirk:1;
+	unsigned		dis_sprs_ctrl_trans_quirk:1;
 	unsigned		enable_usb2_transceiver_delay:1;
 	unsigned		power_off_in_suspend:1;
 	unsigned		async_callbacks:1;
