@@ -141,7 +141,7 @@ struct bcm2835_isp_dev {
 	int r_gain;
 	int b_gain;
 	struct dma_buf *last_ls_dmabuf;
-	struct mmal_parameter_lens_shading_v2 ls;
+	u32 ls_vcsm_handle;
 };
 
 struct bcm2835_isp_buffer {
@@ -627,6 +627,7 @@ static void bcm2835_isp_node_stop_streaming(struct vb2_queue *q)
 {
 	struct bcm2835_isp_node *node = vb2_get_drv_priv(q);
 	struct bcm2835_isp_dev *dev = node_get_dev(node);
+	struct mmal_parameter_lens_shading_v2 mmal_ls;
 	int ret;
 
 	v4l2_dbg(1, debug, &dev->v4l2_dev, "%s: node %s[%d], mmal port %p\n",
@@ -665,13 +666,14 @@ static void bcm2835_isp_node_stop_streaming(struct vb2_queue *q)
 		 * dmabuf handle for the lens shading table.  Pass a null handle
 		 * to remove that reference now.
 		 */
-		memset(&dev->ls, 0, sizeof(dev->ls));
+		memset(&mmal_ls, 0, sizeof(mmal_ls));
 		/* Must set a valid grid size for the FW */
-		dev->ls.grid_cell_size = 16;
+		mmal_ls.grid_cell_size = 16;
 		set_isp_param(&dev->node[0],
 			      MMAL_PARAMETER_LENS_SHADING_OVERRIDE,
-			      &dev->ls, sizeof(dev->ls));
+			      &mmal_ls, sizeof(mmal_ls));
 		dev->last_ls_dmabuf = NULL;
+		dev->ls_vcsm_handle = 0;
 
 		ret = vchiq_mmal_component_disable(dev->mmal_instance,
 						   dev->component);
@@ -722,8 +724,7 @@ static inline unsigned int get_sizeimage(int bpl, int width, int height,
 	return (bpl * height * fmt->size_multiplier_x2) >> 1;
 }
 
-static int map_ls_table(struct bcm2835_isp_dev *dev, struct dma_buf *dmabuf,
-			const struct bcm2835_isp_lens_shading *v4l2_ls)
+static int map_ls_table(struct bcm2835_isp_dev *dev, struct dma_buf *dmabuf)
 {
 	void *vcsm_handle;
 	int ret;
@@ -731,20 +732,13 @@ static int map_ls_table(struct bcm2835_isp_dev *dev, struct dma_buf *dmabuf,
 	if (IS_ERR_OR_NULL(dmabuf))
 		return -EINVAL;
 
-	/*
-	 * struct bcm2835_isp_lens_shading and struct
-	 * mmal_parameter_lens_shading_v2 match so that we can do a
-	 * simple memcpy here.
-	 * Only the dmabuf to the actual table needs any manipulation.
-	 */
-	memcpy(&dev->ls, v4l2_ls, sizeof(dev->ls));
 	ret = vc_sm_cma_import_dmabuf(dmabuf, &vcsm_handle);
 	if (ret) {
 		dma_buf_put(dmabuf);
 		return ret;
 	}
 
-	dev->ls.mem_handle_table = vc_sm_cma_int_handle(vcsm_handle);
+	dev->ls_vcsm_handle = vc_sm_cma_int_handle(vcsm_handle);
 	dev->last_ls_dmabuf = dmabuf;
 
 	vc_sm_cma_free(vcsm_handle);
@@ -787,26 +781,37 @@ static int bcm2835_isp_s_ctrl(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_USER_BCM2835_ISP_LENS_SHADING:
 	{
 		struct bcm2835_isp_lens_shading *v4l2_ls;
+		struct mmal_parameter_lens_shading_v2 mmal_ls;
 
 		v4l2_ls = (struct bcm2835_isp_lens_shading *)ctrl->p_new.p_u8;
 		struct dma_buf *dmabuf = dma_buf_get(v4l2_ls->dmabuf);
 
-		if (dmabuf != dev->last_ls_dmabuf)
-			ret = map_ls_table(dev, dmabuf, v4l2_ls);
+		/*
+		 * struct bcm2835_isp_lens_shading and struct
+		 * mmal_parameter_lens_shading_v2 match so that we can do a
+		 * simple memcpy here.
+		 * Only the dmabuf to the actual table needs any manipulation.
+		 */
+		memcpy(&mmal_ls, v4l2_ls, sizeof(mmal_ls));
 
-		if (!ret && dev->ls.mem_handle_table)
+		if (dmabuf != dev->last_ls_dmabuf)
+			ret = map_ls_table(dev, dmabuf);
+
+		if (!ret && dev->ls_vcsm_handle) {
 			/*
 			 * The VPU will take a reference on the vcsm handle,
 			 * which in turn will retain a reference on the dmabuf.
 			 * This code can therefore safely release all
 			 * references to the buffer.
 			 */
+			mmal_ls.mem_handle_table = dev->ls_vcsm_handle;
 			ret =
 			set_isp_param(node,
 				      MMAL_PARAMETER_LENS_SHADING_OVERRIDE,
-				      &dev->ls, sizeof(dev->ls));
-		else
+				      &mmal_ls, sizeof(mmal_ls));
+		} else {
 			ret = -EINVAL;
+		}
 
 		dma_buf_put(dmabuf);
 		break;
