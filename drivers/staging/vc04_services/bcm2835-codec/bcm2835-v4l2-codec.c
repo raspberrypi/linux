@@ -728,7 +728,6 @@ struct bcm2835_codec_ctx {
 	bool aborting;
 	int num_ip_buffers;
 	int num_op_buffers;
-	struct completion frame_cmplt;
 };
 
 struct bcm2835_codec_driver {
@@ -1007,9 +1006,6 @@ static void ip_buffer_cb(struct vchiq_mmal_instance *instance,
 	ctx->num_ip_buffers++;
 	v4l2_dbg(2, debug, &ctx->dev->v4l2_dev, "%s: done %d input buffers\n",
 		 __func__, ctx->num_ip_buffers);
-
-	if (!port->enabled && atomic_read(&port->buffers_with_vpu))
-		complete(&ctx->frame_cmplt);
 }
 
 static void queue_res_chg_event(struct bcm2835_codec_ctx *ctx)
@@ -1211,8 +1207,6 @@ static void op_buffer_cb(struct vchiq_mmal_instance *instance,
 		if (!(mmal_buf->mmal_flags & MMAL_BUFFER_HEADER_FLAG_EOS)) {
 			if (!port->enabled) {
 				vb2_buffer_done(&vb2->vb2_buf, VB2_BUF_STATE_QUEUED);
-				if (atomic_read(&port->buffers_with_vpu))
-					complete(&ctx->frame_cmplt);
 			} else {
 				vchiq_mmal_submit_buffer(ctx->dev->instance,
 							 &ctx->component->output[0],
@@ -1258,9 +1252,6 @@ static void op_buffer_cb(struct vchiq_mmal_instance *instance,
 
 	v4l2_dbg(2, debug, &ctx->dev->v4l2_dev, "%s: done %d output buffers\n",
 		 __func__, ctx->num_op_buffers);
-
-	if (!port->enabled && atomic_read(&port->buffers_with_vpu))
-		complete(&ctx->frame_cmplt);
 }
 
 /* vb2_to_mmal_buffer() - converts vb2 buffer header to MMAL
@@ -3026,19 +3017,20 @@ static void bcm2835_codec_buffer_cleanup(struct vb2_buffer *vb)
 static void bcm2835_codec_flush_buffers(struct bcm2835_codec_ctx *ctx,
 					struct vchiq_mmal_port *port)
 {
-	int ret;
+	long ret;
 
-	if (atomic_read(&port->buffers_with_vpu)) {
-		v4l2_dbg(1, debug, &ctx->dev->v4l2_dev, "%s: Waiting for buffers to be returned - %d outstanding\n",
-			 __func__, atomic_read(&port->buffers_with_vpu));
-		ret = wait_for_completion_timeout(&ctx->frame_cmplt,
-						  COMPLETE_TIMEOUT);
-		if (ret <= 0) {
-			v4l2_err(&ctx->dev->v4l2_dev, "%s: Timeout waiting for buffers to be returned - %d outstanding\n",
-				 __func__,
-				 atomic_read(&port->buffers_with_vpu));
-		}
-	}
+	if (!atomic_read(&port->buffers_with_vpu) &&
+	    !atomic_read(&port->callbacks_in_progress))
+		return;
+
+	v4l2_dbg(1, debug, &ctx->dev->v4l2_dev, "%s: Waiting for buffers to be returned - %d outstanding\n",
+		 __func__, atomic_read(&port->buffers_with_vpu));
+	ret = vchiq_mmal_port_wait_idle(port, COMPLETE_TIMEOUT);
+	if (ret <= 0)
+		v4l2_err(&ctx->dev->v4l2_dev, "%s: Timeout waiting for buffers to be returned - %d outstanding, %d callbacks in progress\n",
+			 __func__,
+			 atomic_read(&port->buffers_with_vpu),
+			 atomic_read(&port->callbacks_in_progress));
 }
 static int bcm2835_codec_start_streaming(struct vb2_queue *q,
 					 unsigned int count)
@@ -3064,8 +3056,6 @@ static int bcm2835_codec_start_streaming(struct vb2_queue *q,
 
 	if (port->enabled) {
 		unsigned int num_buffers;
-
-		init_completion(&ctx->frame_cmplt);
 
 		/*
 		 * This should only ever happen with DECODE and the MMAL output
@@ -3163,8 +3153,6 @@ static void bcm2835_codec_stop_streaming(struct vb2_queue *q)
 
 	v4l2_dbg(1, debug, &ctx->dev->v4l2_dev, "%s: type: %d - return buffers\n",
 		 __func__, q->type);
-
-	init_completion(&ctx->frame_cmplt);
 
 	/* Clear out all buffers held by m2m framework */
 	for (;;) {
