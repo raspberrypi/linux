@@ -39,6 +39,7 @@ struct ws_panel {
 	struct gpio_desc *reset;
 	struct gpio_desc *iovcc;
 	struct gpio_desc *avdd;
+	bool keep_power_in_suspend;
 
 	enum drm_panel_orientation orientation;
 };
@@ -1957,20 +1958,23 @@ static int ws_panel_unprepare(struct drm_panel *panel)
 	mipi_dsi_dcs_set_display_off(ctx->dsi);
 	mipi_dsi_dcs_enter_sleep_mode(ctx->dsi);
 
-	if (ctx->reset) {
-		gpiod_set_value_cansleep(ctx->reset, 0);
-		msleep(20);
-	}
+	if (!ctx->keep_power_in_suspend) {
+		if (ctx->reset) {
+			gpiod_set_value_cansleep(ctx->reset, 0);
+			msleep(20);
+		}
 
-	if (ctx->avdd) {
-		gpiod_set_value_cansleep(ctx->avdd, 0);
-		msleep(20);
-	}
+		if (ctx->avdd) {
+			gpiod_set_value_cansleep(ctx->avdd, 0);
+			msleep(20);
+		}
 
-	if (ctx->iovcc) {
-		gpiod_set_value_cansleep(ctx->iovcc, 0);
-		msleep(20);
-	}
+		if (ctx->iovcc) {
+			gpiod_set_value_cansleep(ctx->iovcc, 0);
+			msleep(20);
+		}
+	} else
+		msleep(200);
 
 	return 0;
 }
@@ -2316,6 +2320,8 @@ static int ws_panel_dsi_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx->avdd))
 		return dev_err_probe(&dsi->dev, PTR_ERR(ctx->avdd),
 				     "Couldn't get our avdd GPIO\n");
+
+	ctx->keep_power_in_suspend = device_property_read_bool(&dsi->dev, "keep-power-in-suspend");
 
 	ret = of_drm_get_panel_orientation(dsi->dev.of_node, &ctx->orientation);
 	if (ret) {

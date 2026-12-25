@@ -6373,6 +6373,9 @@ Params: 3_4_inch_c              3.4" 800x800 2lane
         swapxy                  Touchscreen swapped x y axis
         dsi0                    Use DSI0 and i2c_csi_dsi0 (rather than
                                 the default DSI1 and i2c_csi_dsi).
+        keep_power              Keep power rails on during suspend/blank
+                                (required for incell panels; prevents
+                                power-off and reset while blanked)
 
 
 Name:   vc4-kms-kippah-7inch
