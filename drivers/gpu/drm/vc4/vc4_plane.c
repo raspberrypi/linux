@@ -2984,6 +2984,10 @@ int vc4_plane_create_additional_planes(struct drm_device *drm)
 	}
 
 	drm_for_each_crtc(crtc, drm) {
+		unsigned int max_zpos = crtc == txp_crtc ?
+					VC4_NUM_TXP_OVERLAY_PLANES + 1 :
+					VC4_NUM_OVERLAY_PLANES + 1;
+
 		/* Set up the legacy cursor after overlay initialization,
 		 * since the zpos fallback is that planes are rendered by plane
 		 * ID order, and that then puts the cursor on top.
@@ -2993,10 +2997,8 @@ int vc4_plane_create_additional_planes(struct drm_device *drm)
 		if (!IS_ERR(cursor_plane)) {
 			crtc->cursor = cursor_plane;
 
-			drm_plane_create_zpos_property(cursor_plane,
-						       VC4_NUM_OVERLAY_PLANES + 1,
-						       1,
-						       VC4_NUM_OVERLAY_PLANES + 1);
+			drm_plane_create_zpos_property(cursor_plane, max_zpos,
+						       1, max_zpos);
 		}
 	}
 
