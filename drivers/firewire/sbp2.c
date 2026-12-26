@@ -554,6 +554,7 @@ static int sbp2_send_management_orb(struct sbp2_logical_unit *lu, int node_id,
 	struct sbp2_management_orb *orb;
 	unsigned int timeout;
 	int retval = -ENOMEM;
+	__be32 *resp_coh = NULL;
 
 	if (function == SBP2_LOGOUT_REQUEST && fw_device_is_shutdown(device))
 		return 0;
@@ -563,10 +564,9 @@ static int sbp2_send_management_orb(struct sbp2_logical_unit *lu, int node_id,
 		return -ENOMEM;
 
 	kref_init(&orb->base.kref);
-	orb->response_bus =
-		dma_map_single(device->card->device, &orb->response,
-			       sizeof(orb->response), DMA_FROM_DEVICE);
-	if (dma_mapping_error(device->card->device, orb->response_bus))
+	resp_coh = dma_alloc_coherent(device->card->device,
+				      sizeof(orb->response), &orb->response_bus, GFP_NOIO);
+	if (!resp_coh)
 		goto fail_mapping_response;
 
 	orb->request.response.high = 0;
@@ -634,8 +634,9 @@ static int sbp2_send_management_orb(struct sbp2_logical_unit *lu, int node_id,
 	dma_unmap_single(device->card->device, orb->base.request_bus,
 			 sizeof(orb->request), DMA_TO_DEVICE);
  fail_mapping_request:
-	dma_unmap_single(device->card->device, orb->response_bus,
-			 sizeof(orb->response), DMA_FROM_DEVICE);
+	memcpy(orb->response, resp_coh, sizeof(orb->response));
+	dma_free_coherent(device->card->device, sizeof(orb->response),
+			  resp_coh, orb->response_bus);
  fail_mapping_response:
 	if (response)
 		memcpy(response, orb->response, sizeof(orb->response));
