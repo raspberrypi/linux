@@ -233,6 +233,11 @@ brcmf_cyw_external_auth(struct wiphy *wiphy, struct net_device *dev,
 				       sizeof(auth_status));
 	if (ret < 0)
 		bphy_err(drvr, "auth_status iovar failed: ret=%d\n", ret);
+	/* Temporary connection debugging - not for release */
+	wiphy_info(wiphy, "bssid-dbg: auth_status: peer %pM flags 0x%x pmkid %*phN%s ret %d\n",
+		   auth_status.peer_mac, le16_to_cpu(auth_status.flags),
+		   WLAN_PMKID_LEN, auth_status.pmkid,
+		   params->pmkid ? "" : " (none given)", ret);
 
 	return ret;
 }

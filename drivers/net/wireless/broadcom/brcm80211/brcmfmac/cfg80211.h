@@ -93,6 +93,7 @@
 #define BRCMF_DEFAULT_BCN_TIMEOUT_ROAM_OFF	4
 
 #define BRCMF_VIF_EVENT_TIMEOUT		msecs_to_jiffies(1500)
+#define BRCMF_LINK_DOWN_TIMEOUT		msecs_to_jiffies(500)
 
 /**
  * enum brcmf_scan_status - scan engine status
@@ -162,11 +163,13 @@ enum brcmf_mgmt_tx_status {
  * struct brcmf_cfg80211_profile - profile information.
  *
  * @bssid: bssid of joined/joining ibss.
+ * @req_bssid: bssid requested for the connection attempt in progress.
  * @sec: security information.
  * @key: key information
  */
 struct brcmf_cfg80211_profile {
 	u8 bssid[ETH_ALEN];
+	u8 req_bssid[ETH_ALEN];
 	struct brcmf_cfg80211_security sec;
 	struct brcmf_wsec_key key[BRCMF_MAX_DEFAULT_KEYS];
 	enum brcmf_profile_fwsup use_fwsup;
@@ -245,6 +248,7 @@ struct brcmf_cfg80211_vif {
 	struct vif_saved_ie saved_ie;
 	struct list_head list;
 	struct completion mgmt_tx;
+	struct completion link_down;
 	unsigned long mgmt_tx_status;
 	u32 mgmt_tx_id;
 	u16 mgmt_rx_reg;
