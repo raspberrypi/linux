@@ -1406,6 +1406,14 @@ static int dma_chan_terminate_all(struct dma_chan *dchan)
 
 	vchan_get_all_descriptors(&chan->vc, &head);
 
+	/*
+	 * The tasklet may still be using a cyclic descriptor, so leave it for
+	 * dw_axi_dma_synchronize() to free. Clients that never synchronize
+	 * would leak the others, which the tasklet does not touch.
+	 */
+	if (chan->cyclic)
+		list_splice_tail_init(&head, &chan->vc.desc_terminated);
+	chan->vc.cyclic = NULL;
 	chan->cyclic = false;
 	spin_unlock_irqrestore(&chan->vc.lock, flags);
 
