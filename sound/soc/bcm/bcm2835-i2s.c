@@ -911,16 +911,17 @@ static int bcm2835_i2s_probe(struct platform_device *pdev)
 	dev->dev = &pdev->dev;
 	dev_set_drvdata(&pdev->dev, dev);
 
+	/* The card doesn't wait for the PCM, so it must be there before the DAI */
+	ret = devm_snd_dmaengine_pcm_register(&pdev->dev, NULL, 0);
+	if (ret) {
+		dev_err(&pdev->dev, "Could not register PCM: %d\n", ret);
+		return ret;
+	}
+
 	ret = devm_snd_soc_register_component(&pdev->dev,
 			&bcm2835_i2s_component, &bcm2835_i2s_dai, 1);
 	if (ret) {
 		dev_err(&pdev->dev, "Could not register DAI: %d\n", ret);
-		return ret;
-	}
-
-	ret = devm_snd_dmaengine_pcm_register(&pdev->dev, NULL, 0);
-	if (ret) {
-		dev_err(&pdev->dev, "Could not register PCM: %d\n", ret);
 		return ret;
 	}
 
