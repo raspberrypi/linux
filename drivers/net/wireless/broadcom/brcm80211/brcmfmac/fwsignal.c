@@ -480,7 +480,6 @@ struct brcmf_fws_stats {
 struct brcmf_fws_info {
 	struct brcmf_pub *drvr;
 	spinlock_t spinlock;
-	ulong flags;
 	struct brcmf_fws_stats stats;
 	struct brcmf_fws_hanger hanger;
 	enum brcmf_fws_fcmode fcmode;
@@ -528,18 +527,6 @@ static int brcmf_fws_get_tlv_len(struct brcmf_fws_info *fws,
 	return -EINVAL;
 }
 #undef BRCMF_FWS_TLV_DEF
-
-static void brcmf_fws_lock(struct brcmf_fws_info *fws)
-		__acquires(&fws->spinlock)
-{
-	spin_lock_irqsave(&fws->spinlock, fws->flags);
-}
-
-static void brcmf_fws_unlock(struct brcmf_fws_info *fws)
-		__releases(&fws->spinlock)
-{
-	spin_unlock_irqrestore(&fws->spinlock, fws->flags);
-}
 
 static bool brcmf_fws_ifidx_match(struct sk_buff *skb, void *arg)
 {
@@ -908,7 +895,8 @@ static u8 brcmf_fws_hdrpush(struct brcmf_fws_info *fws, struct sk_buff *skb)
 
 static bool brcmf_fws_tim_update(struct brcmf_fws_info *fws,
 				 struct brcmf_fws_mac_descriptor *entry,
-				 int fifo, bool send_immediately)
+				 int fifo, bool send_immediately,
+				 unsigned long *flags)
 {
 	struct sk_buff *skb;
 	struct brcmf_skbuff_cb *skcb;
@@ -945,9 +933,9 @@ static bool brcmf_fws_tim_update(struct brcmf_fws_info *fws,
 		skcb->htod_seq = 0;
 		data_offset = brcmf_fws_hdrpush(fws, skb);
 		ifidx = brcmf_skb_if_flags_get_field(skb, INDEX);
-		brcmf_fws_unlock(fws);
+		spin_unlock_irqrestore(&fws->spinlock, *flags);
 		err = brcmf_proto_txdata(fws->drvr, ifidx, data_offset, skb);
-		brcmf_fws_lock(fws);
+		spin_lock_irqsave(&fws->spinlock, *flags);
 		if (err)
 			brcmu_pkt_buf_free_skb(skb);
 		return true;
@@ -986,6 +974,7 @@ static
 int brcmf_fws_macdesc_indicate(struct brcmf_fws_info *fws, u8 type, u8 *data)
 {
 	struct brcmf_fws_mac_descriptor *entry, *existing;
+	unsigned long flags;
 	u8 mac_handle;
 	u8 ifidx;
 	u8 *addr;
@@ -999,10 +988,10 @@ int brcmf_fws_macdesc_indicate(struct brcmf_fws_info *fws, u8 type, u8 *data)
 		if (entry->occupied) {
 			brcmf_dbg(TRACE, "deleting %s mac %pM\n",
 				  entry->name, addr);
-			brcmf_fws_lock(fws);
+			spin_lock_irqsave(&fws->spinlock, flags);
 			brcmf_fws_macdesc_cleanup(fws, entry, -1);
 			brcmf_fws_macdesc_deinit(entry);
-			brcmf_fws_unlock(fws);
+			spin_unlock_irqrestore(&fws->spinlock, flags);
 		} else
 			fws->stats.mac_update_failed++;
 		return 0;
@@ -1011,13 +1000,13 @@ int brcmf_fws_macdesc_indicate(struct brcmf_fws_info *fws, u8 type, u8 *data)
 	existing = brcmf_fws_macdesc_lookup(fws, addr);
 	if (IS_ERR(existing)) {
 		if (!entry->occupied) {
-			brcmf_fws_lock(fws);
+			spin_lock_irqsave(&fws->spinlock, flags);
 			entry->mac_handle = mac_handle;
 			brcmf_fws_macdesc_init(entry, addr, ifidx);
 			brcmf_fws_macdesc_set_name(fws, entry);
 			brcmu_pktq_init(&entry->psq, BRCMF_FWS_PSQ_PREC_COUNT,
 					BRCMF_FWS_PSQ_LEN);
-			brcmf_fws_unlock(fws);
+			spin_unlock_irqrestore(&fws->spinlock, flags);
 			brcmf_dbg(TRACE, "add %s mac %pM\n", entry->name, addr);
 		} else {
 			fws->stats.mac_update_failed++;
@@ -1025,13 +1014,13 @@ int brcmf_fws_macdesc_indicate(struct brcmf_fws_info *fws, u8 type, u8 *data)
 	} else {
 		if (entry != existing) {
 			brcmf_dbg(TRACE, "copy mac %s\n", existing->name);
-			brcmf_fws_lock(fws);
+			spin_lock_irqsave(&fws->spinlock, flags);
 			memcpy(entry, existing,
 			       offsetof(struct brcmf_fws_mac_descriptor, psq));
 			entry->mac_handle = mac_handle;
 			brcmf_fws_macdesc_deinit(existing);
 			brcmf_fws_macdesc_set_name(fws, entry);
-			brcmf_fws_unlock(fws);
+			spin_unlock_irqrestore(&fws->spinlock, flags);
 			brcmf_dbg(TRACE, "relocate %s mac %pM\n", entry->name,
 				  addr);
 		} else {
@@ -1047,6 +1036,7 @@ static int brcmf_fws_macdesc_state_indicate(struct brcmf_fws_info *fws,
 					    u8 type, u8 *data)
 {
 	struct brcmf_fws_mac_descriptor *entry;
+	unsigned long flags;
 	u8 mac_handle;
 	int ret;
 
@@ -1056,7 +1046,7 @@ static int brcmf_fws_macdesc_state_indicate(struct brcmf_fws_info *fws,
 		fws->stats.mac_ps_update_failed++;
 		return -ESRCH;
 	}
-	brcmf_fws_lock(fws);
+	spin_lock_irqsave(&fws->spinlock, flags);
 	/* a state update should wipe old credits */
 	entry->requested_credit = 0;
 	entry->requested_packet = 0;
@@ -1065,13 +1055,17 @@ static int brcmf_fws_macdesc_state_indicate(struct brcmf_fws_info *fws,
 		ret = BRCMF_FWS_RET_OK_SCHEDULE;
 	} else {
 		entry->state = BRCMF_FWS_STATE_CLOSE;
-		brcmf_fws_tim_update(fws, entry, BRCMF_FWS_FIFO_AC_BK, false);
-		brcmf_fws_tim_update(fws, entry, BRCMF_FWS_FIFO_AC_BE, false);
-		brcmf_fws_tim_update(fws, entry, BRCMF_FWS_FIFO_AC_VI, false);
-		brcmf_fws_tim_update(fws, entry, BRCMF_FWS_FIFO_AC_VO, true);
+		brcmf_fws_tim_update(fws, entry, BRCMF_FWS_FIFO_AC_BK, false,
+				     &flags);
+		brcmf_fws_tim_update(fws, entry, BRCMF_FWS_FIFO_AC_BE, false,
+				     &flags);
+		brcmf_fws_tim_update(fws, entry, BRCMF_FWS_FIFO_AC_VI, false,
+				     &flags);
+		brcmf_fws_tim_update(fws, entry, BRCMF_FWS_FIFO_AC_VO, true,
+				     &flags);
 		ret = BRCMF_FWS_RET_OK_NOSCHEDULE;
 	}
-	brcmf_fws_unlock(fws);
+	spin_unlock_irqrestore(&fws->spinlock, flags);
 	return ret;
 }
 
@@ -1079,6 +1073,7 @@ static int brcmf_fws_interface_state_indicate(struct brcmf_fws_info *fws,
 					      u8 type, u8 *data)
 {
 	struct brcmf_fws_mac_descriptor *entry;
+	unsigned long flags;
 	u8 ifidx;
 	int ret;
 
@@ -1097,7 +1092,7 @@ static int brcmf_fws_interface_state_indicate(struct brcmf_fws_info *fws,
 
 	brcmf_dbg(TRACE, "%s (%d): %s\n", brcmf_fws_get_tlv_name(type), type,
 		  entry->name);
-	brcmf_fws_lock(fws);
+	spin_lock_irqsave(&fws->spinlock, flags);
 	switch (type) {
 	case BRCMF_FWS_TYPE_INTERFACE_OPEN:
 		entry->state = BRCMF_FWS_STATE_OPEN;
@@ -1109,10 +1104,10 @@ static int brcmf_fws_interface_state_indicate(struct brcmf_fws_info *fws,
 		break;
 	default:
 		ret = -EINVAL;
-		brcmf_fws_unlock(fws);
+		spin_unlock_irqrestore(&fws->spinlock, flags);
 		goto fail;
 	}
-	brcmf_fws_unlock(fws);
+	spin_unlock_irqrestore(&fws->spinlock, flags);
 	return ret;
 
 fail:
@@ -1124,6 +1119,7 @@ static int brcmf_fws_request_indicate(struct brcmf_fws_info *fws, u8 type,
 				      u8 *data)
 {
 	struct brcmf_fws_mac_descriptor *entry;
+	unsigned long flags;
 
 	entry = &fws->desc.nodes[data[1] & 0x1F];
 	if (!entry->occupied) {
@@ -1137,14 +1133,14 @@ static int brcmf_fws_request_indicate(struct brcmf_fws_info *fws, u8 type,
 	brcmf_dbg(TRACE, "%s (%d): %s cnt %d bmp %d\n",
 		  brcmf_fws_get_tlv_name(type), type, entry->name,
 		  data[0], data[2]);
-	brcmf_fws_lock(fws);
+	spin_lock_irqsave(&fws->spinlock, flags);
 	if (type == BRCMF_FWS_TYPE_MAC_REQUEST_CREDIT)
 		entry->requested_credit = data[0];
 	else
 		entry->requested_packet = data[0];
 
 	entry->ac_bitmap = data[2];
-	brcmf_fws_unlock(fws);
+	spin_unlock_irqrestore(&fws->spinlock, flags);
 	return BRCMF_FWS_RET_OK_SCHEDULE;
 }
 
@@ -1231,7 +1227,7 @@ static void brcmf_fws_schedule_deq(struct brcmf_fws_info *fws)
 
 static int brcmf_fws_enq(struct brcmf_fws_info *fws,
 			 enum brcmf_fws_skb_state state, int fifo,
-			 struct sk_buff *p)
+			 struct sk_buff *p, unsigned long *flags)
 {
 	struct brcmf_pub *drvr = fws->drvr;
 	int prec = 2 * fifo;
@@ -1318,13 +1314,14 @@ static int brcmf_fws_enq(struct brcmf_fws_info *fws,
 	 * A packet has been pushed so update traffic
 	 * availability bitmap, if applicable
 	 */
-	brcmf_fws_tim_update(fws, entry, fifo, true);
+	brcmf_fws_tim_update(fws, entry, fifo, true, flags);
 	brcmf_fws_flow_control_check(fws, &entry->psq,
 				     brcmf_skb_if_flags_get_field(p, INDEX));
 	return 0;
 }
 
-static struct sk_buff *brcmf_fws_deq(struct brcmf_fws_info *fws, int fifo)
+static struct sk_buff *brcmf_fws_deq(struct brcmf_fws_info *fws, int fifo,
+				     unsigned long *flags)
 {
 	struct brcmf_fws_mac_descriptor *table;
 	struct brcmf_fws_mac_descriptor *entry;
@@ -1374,7 +1371,7 @@ static struct sk_buff *brcmf_fws_deq(struct brcmf_fws_info *fws, int fifo)
 		 * A packet has been picked up, update traffic
 		 * availability bitmap, if applicable
 		 */
-		brcmf_fws_tim_update(fws, entry, fifo, false);
+		brcmf_fws_tim_update(fws, entry, fifo, false, flags);
 
 		/*
 		 * decrement total enqueued fifo packets and
@@ -1393,7 +1390,8 @@ done:
 
 static int brcmf_fws_txstatus_suppressed(struct brcmf_fws_info *fws, int fifo,
 					 struct sk_buff *skb,
-					 u32 genbit, u16 seq)
+					 u32 genbit, u16 seq,
+					 unsigned long *flags)
 {
 	struct brcmf_fws_mac_descriptor *entry = brcmf_skbcb(skb)->mac;
 	u32 hslot;
@@ -1419,7 +1417,8 @@ static int brcmf_fws_txstatus_suppressed(struct brcmf_fws_info *fws, int fifo,
 	} else {
 		brcmf_skb_htod_seq_set_field(skb, FROMDRV, 0);
 	}
-	ret = brcmf_fws_enq(fws, BRCMF_FWS_SKBSTATE_SUPPRESSED, fifo, skb);
+	ret = brcmf_fws_enq(fws, BRCMF_FWS_SKBSTATE_SUPPRESSED, fifo, skb,
+			    flags);
 
 	if (ret != 0) {
 		/* suppress q is full drop this packet */
@@ -1434,7 +1433,8 @@ static int brcmf_fws_txstatus_suppressed(struct brcmf_fws_info *fws, int fifo,
 
 static int
 brcmf_fws_txs_process(struct brcmf_fws_info *fws, u8 flags, u32 hslot,
-		      u32 genbit, u16 seq, u8 compcnt)
+		      u32 genbit, u16 seq, u8 compcnt,
+		      unsigned long *irq_flags)
 {
 	struct brcmf_pub *drvr = fws->drvr;
 	u32 fifo;
@@ -1506,7 +1506,7 @@ brcmf_fws_txs_process(struct brcmf_fws_info *fws, u8 flags, u32 hslot,
 		}
 		if (!remove_from_hanger)
 			ret = brcmf_fws_txstatus_suppressed(fws, fifo, skb,
-							    genbit, seq);
+							    genbit, seq, irq_flags);
 		if (remove_from_hanger || ret)
 			brcmf_txfinalize(ifp, skb, true);
 
@@ -1525,6 +1525,7 @@ cont:
 static int brcmf_fws_fifocreditback_indicate(struct brcmf_fws_info *fws,
 					     u8 *data)
 {
+	unsigned long flags;
 	int i;
 
 	if (fws->fcmode != BRCMF_FWS_FCMODE_EXPLICIT_CREDIT) {
@@ -1533,13 +1534,13 @@ static int brcmf_fws_fifocreditback_indicate(struct brcmf_fws_info *fws,
 	}
 
 	brcmf_dbg(DATA, "enter: data %pM\n", data);
-	brcmf_fws_lock(fws);
+	spin_lock_irqsave(&fws->spinlock, flags);
 	for (i = 0; i < BRCMF_FWS_FIFO_COUNT; i++)
 		brcmf_fws_return_credits(fws, i, data[i]);
 
 	brcmf_dbg(DATA, "map: credit %x delay %x\n", fws->fifo_credit_map,
 		  fws->fifo_delay_map);
-	brcmf_fws_unlock(fws);
+	spin_unlock_irqrestore(&fws->spinlock, flags);
 	return BRCMF_FWS_RET_OK_SCHEDULE;
 }
 
@@ -1548,6 +1549,7 @@ static int brcmf_fws_txstatus_indicate(struct brcmf_fws_info *fws, u8 type,
 {
 	__le32 status_le;
 	__le16 seq_le;
+	unsigned long irq_flags;
 	u32 status;
 	u32 hslot;
 	u32 genbit;
@@ -1576,9 +1578,10 @@ static int brcmf_fws_txstatus_indicate(struct brcmf_fws_info *fws, u8 type,
 		compcnt = 1;
 	fws->stats.txs_indicate += compcnt;
 
-	brcmf_fws_lock(fws);
-	brcmf_fws_txs_process(fws, flags, hslot, genbit, seq, compcnt);
-	brcmf_fws_unlock(fws);
+	spin_lock_irqsave(&fws->spinlock, irq_flags);
+	brcmf_fws_txs_process(fws, flags, hslot, genbit, seq, compcnt,
+			      &irq_flags);
+	spin_unlock_irqrestore(&fws->spinlock, irq_flags);
 	return BRCMF_FWS_RET_OK_NOSCHEDULE;
 }
 
@@ -1598,6 +1601,7 @@ static int brcmf_fws_notify_credit_map(struct brcmf_if *ifp,
 {
 	struct brcmf_pub *drvr = ifp->drvr;
 	struct brcmf_fws_info *fws = drvr_to_fws(drvr);
+	unsigned long flags;
 	int i;
 	u8 *credits = data;
 
@@ -1609,7 +1613,7 @@ static int brcmf_fws_notify_credit_map(struct brcmf_if *ifp,
 	fws->creditmap_received = true;
 
 	brcmf_dbg(TRACE, "enter: credits %pM\n", credits);
-	brcmf_fws_lock(fws);
+	spin_lock_irqsave(&fws->spinlock, flags);
 	for (i = 0; i < ARRAY_SIZE(fws->fifo_credit); i++) {
 		fws->fifo_credit[i] += credits[i] - fws->init_fifo_credit[i];
 		fws->init_fifo_credit[i] = credits[i];
@@ -1622,7 +1626,7 @@ static int brcmf_fws_notify_credit_map(struct brcmf_if *ifp,
 			  fws->fifo_credit[i]);
 	}
 	brcmf_fws_schedule_deq(fws);
-	brcmf_fws_unlock(fws);
+	spin_unlock_irqrestore(&fws->spinlock, flags);
 	return 0;
 }
 
@@ -1631,11 +1635,12 @@ static int brcmf_fws_notify_bcmc_credit_support(struct brcmf_if *ifp,
 						void *data)
 {
 	struct brcmf_fws_info *fws = drvr_to_fws(ifp->drvr);
+	unsigned long flags;
 
 	if (fws) {
-		brcmf_fws_lock(fws);
+		spin_lock_irqsave(&fws->spinlock, flags);
 		fws->bcmc_credit_check = true;
-		brcmf_fws_unlock(fws);
+		spin_unlock_irqrestore(&fws->spinlock, flags);
 	}
 	return 0;
 }
@@ -1979,7 +1984,8 @@ static u8 brcmf_fws_precommit_skb(struct brcmf_fws_info *fws, int fifo,
 }
 
 static void brcmf_fws_rollback_toq(struct brcmf_fws_info *fws,
-				   struct sk_buff *skb, int fifo)
+				   struct sk_buff *skb, int fifo,
+				   unsigned long *flags)
 {
 	struct brcmf_pub *drvr = fws->drvr;
 	struct brcmf_fws_mac_descriptor *entry;
@@ -2007,7 +2013,7 @@ static void brcmf_fws_rollback_toq(struct brcmf_fws_info *fws,
 		fws->stats.rollback_failed++;
 		hslot = brcmf_skb_htod_tag_get_field(skb, HSLOT);
 		brcmf_fws_txs_process(fws, BRCMF_FWS_TXSTATUS_HOST_TOSSED,
-				      hslot, 0, 0, 1);
+				      hslot, 0, 0, 1, flags);
 	} else {
 		fws->stats.rollback_success++;
 		brcmf_fws_return_credits(fws, fifo, 1);
@@ -2044,7 +2050,7 @@ static int brcmf_fws_borrow_credit(struct brcmf_fws_info *fws,
 }
 
 static int brcmf_fws_commit_skb(struct brcmf_fws_info *fws, int fifo,
-				struct sk_buff *skb)
+				struct sk_buff *skb, unsigned long *flags)
 {
 	struct brcmf_skbuff_cb *skcb = brcmf_skbcb(skb);
 	struct brcmf_fws_mac_descriptor *entry;
@@ -2061,9 +2067,9 @@ static int brcmf_fws_commit_skb(struct brcmf_fws_info *fws, int fifo,
 	if (entry->suppressed)
 		entry->suppr_transit_count++;
 	ifidx = brcmf_skb_if_flags_get_field(skb, INDEX);
-	brcmf_fws_unlock(fws);
+	spin_unlock_irqrestore(&fws->spinlock, *flags);
 	rc = brcmf_proto_txdata(fws->drvr, ifidx, data_offset, skb);
-	brcmf_fws_lock(fws);
+	spin_lock_irqsave(&fws->spinlock, *flags);
 	brcmf_dbg(DATA, "%s flags %X htod %X bus_tx %d\n", entry->name,
 		  skcb->if_flags, skcb->htod, rc);
 	if (rc < 0) {
@@ -2082,7 +2088,7 @@ static int brcmf_fws_commit_skb(struct brcmf_fws_info *fws, int fifo,
 	return rc;
 
 rollback:
-	brcmf_fws_rollback_toq(fws, skb, fifo);
+	brcmf_fws_rollback_toq(fws, skb, fifo, flags);
 	return rc;
 }
 
@@ -2112,6 +2118,7 @@ int brcmf_fws_process_skb(struct brcmf_if *ifp, struct sk_buff *skb)
 	struct brcmf_fws_info *fws = drvr_to_fws(drvr);
 	struct brcmf_skbuff_cb *skcb = brcmf_skbcb(skb);
 	struct ethhdr *eh = (struct ethhdr *)(skb->data);
+	unsigned long flags;
 	int fifo = BRCMF_FWS_FIFO_BCMC;
 	bool multicast = is_multicast_ether_addr(eh->h_dest);
 	int rc = 0;
@@ -2127,7 +2134,7 @@ int brcmf_fws_process_skb(struct brcmf_if *ifp, struct sk_buff *skb)
 	if (!multicast)
 		fifo = brcmf_map_prio_to_aci(drvr->config, skb->priority);
 
-	brcmf_fws_lock(fws);
+	spin_lock_irqsave(&fws->spinlock, flags);
 	if (fifo != BRCMF_FWS_FIFO_AC_BE && fifo < BRCMF_FWS_FIFO_BCMC)
 		fws->borrow_defer_timestamp = jiffies +
 					      BRCMF_FWS_BORROW_DEFER_PERIOD;
@@ -2136,13 +2143,14 @@ int brcmf_fws_process_skb(struct brcmf_if *ifp, struct sk_buff *skb)
 	brcmf_dbg(DATA, "%s mac %pM multi %d fifo %d\n", skcb->mac->name,
 		  eh->h_dest, multicast, fifo);
 	if (!brcmf_fws_assign_htod(fws, skb, fifo)) {
-		brcmf_fws_enq(fws, BRCMF_FWS_SKBSTATE_DELAYED, fifo, skb);
+		brcmf_fws_enq(fws, BRCMF_FWS_SKBSTATE_DELAYED, fifo, skb,
+			      &flags);
 		brcmf_fws_schedule_deq(fws);
 	} else {
 		bphy_err(drvr, "no hanger slot available\n");
 		rc = -ENOMEM;
 	}
-	brcmf_fws_unlock(fws);
+	spin_unlock_irqrestore(&fws->spinlock, flags);
 
 	return rc;
 }
@@ -2179,18 +2187,19 @@ void brcmf_fws_del_interface(struct brcmf_if *ifp)
 {
 	struct brcmf_fws_mac_descriptor *entry = ifp->fws_desc;
 	struct brcmf_fws_info *fws = drvr_to_fws(ifp->drvr);
+	unsigned long flags;
 
 	if (!entry)
 		return;
 
-	brcmf_fws_lock(fws);
+	spin_lock_irqsave(&fws->spinlock, flags);
 	ifp->fws_desc = NULL;
 	brcmf_dbg(TRACE, "deleting %s\n", entry->name);
 	brcmf_fws_macdesc_cleanup(fws, &fws->desc.iface[ifp->ifidx],
 				  ifp->ifidx);
 	brcmf_fws_macdesc_deinit(entry);
 	brcmf_fws_cleanup(fws, ifp->ifidx);
-	brcmf_fws_unlock(fws);
+	spin_unlock_irqrestore(&fws->spinlock, flags);
 }
 
 static void brcmf_fws_dequeue_worker(struct work_struct *worker)
@@ -2198,6 +2207,7 @@ static void brcmf_fws_dequeue_worker(struct work_struct *worker)
 	struct brcmf_fws_info *fws;
 	struct brcmf_pub *drvr;
 	struct sk_buff *skb;
+	unsigned long flags;
 	int fifo;
 	u32 hslot;
 	u32 ifidx;
@@ -2206,11 +2216,11 @@ static void brcmf_fws_dequeue_worker(struct work_struct *worker)
 	fws = container_of(worker, struct brcmf_fws_info, fws_dequeue_work);
 	drvr = fws->drvr;
 
-	brcmf_fws_lock(fws);
+	spin_lock_irqsave(&fws->spinlock, flags);
 	for (fifo = BRCMF_FWS_FIFO_BCMC; fifo >= 0 && !fws->bus_flow_blocked;
 	     fifo--) {
 		if (!brcmf_fws_fc_active(fws)) {
-			while ((skb = brcmf_fws_deq(fws, fifo)) != NULL) {
+			while ((skb = brcmf_fws_deq(fws, fifo, &flags)) != NULL) {
 				hslot = brcmf_skb_htod_tag_get_field(skb,
 								     HSLOT);
 				brcmf_fws_hanger_poppkt(&fws->hanger, hslot,
@@ -2218,9 +2228,9 @@ static void brcmf_fws_dequeue_worker(struct work_struct *worker)
 				ifidx = brcmf_skb_if_flags_get_field(skb,
 								     INDEX);
 				/* Use proto layer to send data frame */
-				brcmf_fws_unlock(fws);
+				spin_unlock_irqrestore(&fws->spinlock, flags);
 				ret = brcmf_proto_txdata(drvr, ifidx, 0, skb);
-				brcmf_fws_lock(fws);
+				spin_lock_irqsave(&fws->spinlock, flags);
 				if (ret < 0)
 					brcmf_txfinalize(brcmf_get_ifp(drvr,
 								       ifidx),
@@ -2234,11 +2244,11 @@ static void brcmf_fws_dequeue_worker(struct work_struct *worker)
 		while ((fws->fifo_credit[fifo]) ||
 		       ((!fws->bcmc_credit_check) &&
 				(fifo == BRCMF_FWS_FIFO_BCMC))) {
-			skb = brcmf_fws_deq(fws, fifo);
+			skb = brcmf_fws_deq(fws, fifo, &flags);
 			if (!skb)
 				break;
 			fws->fifo_credit[fifo]--;
-			if (brcmf_fws_commit_skb(fws, fifo, skb))
+			if (brcmf_fws_commit_skb(fws, fifo, skb, &flags))
 				break;
 			if (fws->bus_flow_blocked)
 				break;
@@ -2251,19 +2261,19 @@ static void brcmf_fws_dequeue_worker(struct work_struct *worker)
 			while (brcmf_fws_borrow_credit(fws,
 						       fifo - 1, fifo,
 						       true) == 0) {
-				skb = brcmf_fws_deq(fws, fifo);
+				skb = brcmf_fws_deq(fws, fifo, &flags);
 				if (!skb) {
 					brcmf_fws_return_credits(fws, fifo, 1);
 					break;
 				}
-				if (brcmf_fws_commit_skb(fws, fifo, skb))
+				if (brcmf_fws_commit_skb(fws, fifo, skb, &flags))
 					break;
 				if (fws->bus_flow_blocked)
 					break;
 			}
 		}
 	}
-	brcmf_fws_unlock(fws);
+	spin_unlock_irqrestore(&fws->spinlock, flags);
 }
 
 #ifdef DEBUG
@@ -2436,6 +2446,8 @@ fail:
 
 void brcmf_fws_detach(struct brcmf_fws_info *fws)
 {
+	unsigned long flags;
+
 	if (!fws)
 		return;
 
@@ -2443,9 +2455,9 @@ void brcmf_fws_detach(struct brcmf_fws_info *fws)
 		destroy_workqueue(fws->fws_wq);
 
 	/* cleanup */
-	brcmf_fws_lock(fws);
+	spin_lock_irqsave(&fws->spinlock, flags);
 	brcmf_fws_cleanup(fws, -1);
-	brcmf_fws_unlock(fws);
+	spin_unlock_irqrestore(&fws->spinlock, flags);
 
 	/* free top structure */
 	kfree(fws);
@@ -2474,6 +2486,7 @@ bool brcmf_fws_fc_active(struct brcmf_fws_info *fws)
 void brcmf_fws_bustxcomplete(struct brcmf_fws_info *fws, struct sk_buff *skb,
 			     bool success)
 {
+	unsigned long flags;
 	u32 hslot;
 
 	if (brcmf_skbcb(skb)->state == BRCMF_FWS_SKBSTATE_TIM) {
@@ -2482,11 +2495,11 @@ void brcmf_fws_bustxcomplete(struct brcmf_fws_info *fws, struct sk_buff *skb,
 	}
 
 	if (!success) {
-		brcmf_fws_lock(fws);
+		spin_lock_irqsave(&fws->spinlock, flags);
 		hslot = brcmf_skb_htod_tag_get_field(skb, HSLOT);
-		brcmf_fws_txs_process(fws, BRCMF_FWS_TXSTATUS_HOST_TOSSED, hslot,
-				      0, 0, 1);
-		brcmf_fws_unlock(fws);
+		brcmf_fws_txs_process(fws, BRCMF_FWS_TXSTATUS_HOST_TOSSED,
+				      hslot, 0, 0, 1, &flags);
+		spin_unlock_irqrestore(&fws->spinlock, flags);
 	}
 }
 
