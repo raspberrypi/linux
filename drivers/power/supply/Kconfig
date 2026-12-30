@@ -28,6 +28,15 @@ config POWER_SUPPLY_HWMON
 	  Say 'Y' here if you want power supplies to
 	  have hwmon sysfs interface too.
 
+config CHARGER_PIPOWER5
+	tristate "SunFounder PiPower5 power supply driver"
+	depends on I2C && OF
+	help
+	  Say Y here to enable support for the SunFounder PiPower5
+	  power management board. This exposes the battery through the power_supply subsystem,
+	  input/output telemetry through hwmon, and the power button as
+	  an input device.
+
 config RPI_POE_POWER
 	tristate "Raspberry Pi PoE+ HAT power supply driver"
 	depends on RASPBERRYPI_FIRMWARE
