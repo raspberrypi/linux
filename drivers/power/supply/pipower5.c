@@ -67,8 +67,7 @@
 #define PIPOWER5_DRIVER_VERSION "2.1.7"
 
 static unsigned int shutdown_pct = 10;
-module_param_named(shutdown_percentage, shutdown_pct, uint, 0644);
-MODULE_PARM_DESC(shutdown_percentage, "Auto-shutdown battery percentage (default 10)");
+static struct pipower5_device *pipower5_instance;
 
 static unsigned int auto_shutdown = 1;
 module_param(auto_shutdown, uint, 0644);
@@ -135,6 +134,35 @@ static int pipower5_write_byte(struct pipower5_device *priv, u8 reg, u8 value)
 				    "write 0x%02x to 0x%02x failed: %d\n", value, reg, ret);
 	return ret;
 }
+
+static int pipower5_set_shutdown_percentage(const char *val, const struct kernel_param *kp)
+{
+	unsigned int pct;
+	int ret;
+
+	(void)kp;
+	ret = kstrtouint(val, 0, &pct);
+	if (ret)
+		return ret;
+	if (pct > 100)
+		return -EINVAL;
+	if (pipower5_instance) {
+		mutex_lock(&pipower5_instance->lock);
+		ret = pipower5_write_byte(pipower5_instance, REG_WRITE_SHUTDOWN_PERCENTAGE, pct);
+		mutex_unlock(&pipower5_instance->lock);
+		if (ret)
+			return ret;
+	}
+	shutdown_pct = pct;
+	return 0;
+}
+
+static const struct kernel_param_ops pipower5_shutdown_pct_ops = {
+	.set = pipower5_set_shutdown_percentage,
+	.get = param_get_uint,
+};
+module_param_cb(shutdown_percentage, &pipower5_shutdown_pct_ops, &shutdown_pct, 0644);
+MODULE_PARM_DESC(shutdown_percentage, "Auto-shutdown battery percentage (default 10)");
 
 static bool pipower5_voltage_plausible(struct pipower5_device *priv, u16 mv)
 {
@@ -266,10 +294,12 @@ static int pipower5_power_get_property(struct power_supply *psy,
 		val->intval = 1;
 		break;
 	case POWER_SUPPLY_PROP_STATUS:
-		if (priv->battery_percentage >= 98)
+		if (priv->is_input_plugged_in && priv->battery_percentage >= 98)
 			val->intval = POWER_SUPPLY_STATUS_FULL;
 		else if (priv->is_charging)
 			val->intval = POWER_SUPPLY_STATUS_CHARGING;
+		else if (priv->is_input_plugged_in)
+			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
 		else
 			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
 		break;
@@ -624,6 +654,7 @@ static int pipower5_probe(struct i2c_client *client)
 	queue_delayed_work(system_wq, &priv->button_poll_work,
 			   msecs_to_jiffies(PIPOWER5_BUTTON_POLL_INTERVAL));
 
+	pipower5_instance = priv;
 	dev_info(dev, "PiPower5 power supply v%s initialized\n", PIPOWER5_DRIVER_VERSION);
 	return 0;
 }
@@ -637,6 +668,8 @@ static void pipower5_remove(struct i2c_client *client)
 	if (priv->input_dev)
 		input_unregister_device(priv->input_dev);
 	power_supply_unregister(priv->power_supply);
+	if (pipower5_instance == priv)
+		pipower5_instance = NULL;
 	dev_info(&client->dev, "PiPower5 power supply removed\n");
 }
 
