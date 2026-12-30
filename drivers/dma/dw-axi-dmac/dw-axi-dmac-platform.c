@@ -1218,12 +1218,10 @@ static void axi_chan_list_dump_lli(struct axi_dma_chan *chan,
 		axi_chan_dump_lli(chan, &desc_head->hw_desc[i]);
 }
 
+/* Called in chan locked context */
 static noinline void axi_chan_handle_err(struct axi_dma_chan *chan, u32 status)
 {
 	struct virt_dma_desc *vd;
-	unsigned long flags;
-
-	spin_lock_irqsave(&chan->vc.lock, flags);
 
 	axi_chan_disable(chan);
 
@@ -1232,7 +1230,7 @@ static noinline void axi_chan_handle_err(struct axi_dma_chan *chan, u32 status)
 	if (!vd) {
 		dev_err(chan2dev(chan), "BUG: %s, IRQ with no descriptors\n",
 			axi_chan_name(chan));
-		goto out;
+		return;
 	}
 	/* Remove the completed descriptor from issued list */
 	list_del(&vd->node);
@@ -1247,18 +1245,14 @@ static noinline void axi_chan_handle_err(struct axi_dma_chan *chan, u32 status)
 
 	/* Try to restart the controller */
 	axi_chan_start_first_queued(chan);
-
-out:
-	spin_unlock_irqrestore(&chan->vc.lock, flags);
 }
 
+/* Called in chan locked context */
 static void axi_chan_block_xfer_complete(struct axi_dma_chan *chan, bool block_trf)
 {
 	struct axi_dma_desc *desc;
 	struct virt_dma_desc *vd;
-	unsigned long flags;
 
-	spin_lock_irqsave(&chan->vc.lock, flags);
 	if (!block_trf && unlikely(axi_chan_is_hw_enable(chan))) {
 		dev_err(chan2dev(chan), "BUG: %s caught DWAXIDMAC_IRQ_DMA_TRF, but channel not idle!\n",
 			axi_chan_name(chan));
@@ -1270,7 +1264,7 @@ static void axi_chan_block_xfer_complete(struct axi_dma_chan *chan, bool block_t
 	if (!vd) {
 		dev_err(chan2dev(chan), "BUG: %s, IRQ with no descriptors\n",
 			axi_chan_name(chan));
-		goto out;
+		return;
 	}
 
 	if (chan->cyclic) {
@@ -1331,9 +1325,6 @@ static void axi_chan_block_xfer_complete(struct axi_dma_chan *chan, bool block_t
 		/* Submit queued descriptors after processing the completed ones */
 		axi_chan_start_first_queued(chan);
 	}
-
-out:
-	spin_unlock_irqrestore(&chan->vc.lock, flags);
 }
 
 static irqreturn_t dw_axi_dma_interrupt(int irq, void *dev_id)
@@ -1341,7 +1332,7 @@ static irqreturn_t dw_axi_dma_interrupt(int irq, void *dev_id)
 	struct axi_dma_chip *chip = dev_id;
 	struct dw_axi_dma *dw = chip->dw;
 	struct axi_dma_chan *chan;
-
+	unsigned long flags;
 	u32 status, i;
 
 	/* Disable DMAC interrupts. We'll enable them after processing channels */
@@ -1350,6 +1341,8 @@ static irqreturn_t dw_axi_dma_interrupt(int irq, void *dev_id)
 	/* Poll, clear and process every channel interrupt status */
 	for (i = 0; i < dw->hdata->nr_channels; i++) {
 		chan = &dw->chan[i];
+
+		spin_lock_irqsave(&chan->vc.lock, flags);
 		status = axi_chan_irq_read(chan);
 		axi_chan_irq_clear(chan, status);
 
@@ -1360,6 +1353,7 @@ static irqreturn_t dw_axi_dma_interrupt(int irq, void *dev_id)
 			axi_chan_handle_err(chan, status);
 		else if (status & (DWAXIDMAC_IRQ_DMA_TRF | DWAXIDMAC_IRQ_BLOCK_TRF))
 			axi_chan_block_xfer_complete(chan, status & DWAXIDMAC_IRQ_BLOCK_TRF);
+		spin_unlock_irqrestore(&chan->vc.lock, flags);
 	}
 
 	/* Re-enable interrupts */
@@ -1403,6 +1397,9 @@ static int dma_chan_terminate_all(struct dma_chan *dchan)
 		dw_axi_dma_set_byte_halfword(chan, false);
 
 	spin_lock_irqsave(&chan->vc.lock, flags);
+
+	axi_chan_irq_disable(chan, DWAXIDMAC_IRQ_ALL);
+	axi_chan_irq_clear(chan, DWAXIDMAC_IRQ_ALL);
 
 	vchan_get_all_descriptors(&chan->vc, &head);
 
