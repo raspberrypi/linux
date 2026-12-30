@@ -115,6 +115,8 @@ struct bcm2835_host {
 	bool					have_dma;
 	bool					use_dma;
 	bool					wait_for_dma;
+	bool					dma_done;
+	bool					data_end_seen;
 	/*end of DMA part*/
 
 	int						max_delay;	/* maximum length of time spent waiting */
@@ -341,8 +343,6 @@ static void bcm2835_mmc_dma_complete(void *param)
 
 	spin_lock_irqsave(&host->lock, flags);
 
-	host->use_dma = false;
-
 	if (host->data) {
 		dma_chan = host->dma_chan_rxtx;
 		if (host->data->flags & MMC_DATA_WRITE)
@@ -352,11 +352,21 @@ static void bcm2835_mmc_dma_complete(void *param)
 		dma_unmap_sg(dma_chan->device->dev,
 		     host->data->sg, host->data->sg_len,
 		     dir_data);
-		if (! (host->data->flags & MMC_DATA_WRITE))
-			bcm2835_mmc_finish_data(host);
+		if (host->data->flags & MMC_DATA_WRITE) {
+			host->use_dma = false;
+		} else {
+			host->dma_done = true;
+			if (host->data_end_seen || host->data->error) {
+				host->use_dma = false;
+				bcm2835_mmc_finish_data(host);
+			}
+		}
 	} else if (host->wait_for_dma) {
+		host->use_dma = false;
 		host->wait_for_dma = false;
 		tasklet_schedule(&host->finish_tasklet);
+	} else {
+		host->use_dma = false;
 	}
 
 	spin_unlock_irqrestore(&host->lock, flags);
@@ -584,6 +594,8 @@ static void bcm2835_mmc_prepare_data(struct bcm2835_host *host, struct mmc_comma
 
 	host->data = data;
 	host->data_early = 0;
+	host->dma_done = false;
+	host->data_end_seen = false;
 	host->data->bytes_xfered = 0;
 
 
@@ -768,9 +780,10 @@ static void bcm2835_mmc_finish_data(struct bcm2835_host *host)
 		}
 
 		bcm2835_mmc_send_command(host, data->stop);
-	} else if (host->use_dma) {
+	} else if (host->use_dma && !host->dma_done) {
 		host->wait_for_dma = true;
 	} else {
+		host->use_dma = false;
 		tasklet_schedule(&host->finish_tasklet);
 	}
 }
@@ -947,7 +960,7 @@ static void bcm2835_mmc_data_irq(struct bcm2835_host *host, u32 intmask)
 		host->data->error = -EILSEQ;
 
 	if (host->use_dma) {
-		if  (host->data->flags & MMC_DATA_WRITE) {
+		if (host->data->flags & MMC_DATA_WRITE) {
 			/* IRQ handled here */
 
 			dma_chan = host->dma_chan_rxtx;
@@ -957,8 +970,16 @@ static void bcm2835_mmc_data_irq(struct bcm2835_host *host, u32 intmask)
 				 dir_data);
 
 			bcm2835_mmc_finish_data(host);
-		}
+		} else {
+			if (intmask & SDHCI_INT_DATA_END)
+				host->data_end_seen = true;
 
+			if (host->dma_done &&
+			    (host->data_end_seen || host->data->error)) {
+				host->use_dma = false;
+				bcm2835_mmc_finish_data(host);
+			}
+		}
 	} else {
 		if (host->data->error)
 			bcm2835_mmc_finish_data(host);
@@ -967,15 +988,22 @@ static void bcm2835_mmc_data_irq(struct bcm2835_host *host, u32 intmask)
 				bcm2835_mmc_transfer_pio(host);
 
 			if (intmask & SDHCI_INT_DATA_END) {
-				if (host->cmd) {
-					/*
-					 * Data managed to finish before the
-					 * command completed. Make sure we do
-					 * things in the proper order.
-					 */
-					host->data_early = 1;
-				} else {
-					bcm2835_mmc_finish_data(host);
+				/*
+				 * A late DATA_END from the previous DMA
+				 * transfer can show up here. Ignore it until
+				 * all blocks of this PIO request are done.
+				 */
+				if (!host->blocks) {
+					if (host->cmd) {
+						/*
+						 * Data managed to finish before the
+						 * command completed. Make sure we
+						 * do things in the proper order.
+						 */
+						host->data_early = 1;
+					} else {
+						bcm2835_mmc_finish_data(host);
+					}
 				}
 			}
 		}
