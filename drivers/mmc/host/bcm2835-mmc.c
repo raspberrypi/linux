@@ -485,12 +485,37 @@ static void bcm2835_mmc_transfer_pio(struct bcm2835_host *host)
 }
 
 
+static void bcm2835_mmc_dma_fail(struct bcm2835_host *host, int err)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&host->lock, flags);
+	host->tx_desc = NULL;
+	if (host->data) {
+		host->data->error = err;
+		host->use_dma = false;
+		host->wait_for_dma = false;
+		host->data = NULL;
+		tasklet_schedule(&host->finish_tasklet);
+	} else if (host->wait_for_dma) {
+		host->wait_for_dma = false;
+		host->use_dma = false;
+		tasklet_schedule(&host->finish_tasklet);
+	}
+	spin_unlock_irqrestore(&host->lock, flags);
+}
+
 static void bcm2835_mmc_transfer_dma(struct bcm2835_host *host)
 {
-	u32 len, dir_data, dir_slave;
-	struct dma_async_tx_descriptor *desc = NULL;
+	enum dma_transfer_direction dir_slave;
+	enum dma_data_direction dir_data;
+	struct dma_async_tx_descriptor *desc;
 	struct dma_chan *dma_chan;
-
+	struct mmc_data *data;
+	dma_cookie_t cookie;
+	unsigned long flags;
+	int sg_len;
+	int err;
 
 	WARN_ON(!host->data);
 
@@ -500,8 +525,9 @@ static void bcm2835_mmc_transfer_dma(struct bcm2835_host *host)
 	if (host->blocks == 0)
 		return;
 
+	data = host->data;
 	dma_chan = host->dma_chan_rxtx;
-	if (host->data->flags & MMC_DATA_READ) {
+	if (data->flags & MMC_DATA_READ) {
 		dir_data = DMA_FROM_DEVICE;
 		dir_slave = DMA_DEV_TO_MEM;
 	} else {
@@ -517,32 +543,47 @@ static void bcm2835_mmc_transfer_dma(struct bcm2835_host *host)
 
 	BUG_ON(!dma_chan->device);
 	BUG_ON(!dma_chan->device->dev);
-	BUG_ON(!host->data->sg);
+	if (!data->sg) {
+		bcm2835_mmc_dma_fail(host, -EIO);
+		return;
+	}
 
-	len = dma_map_sg(dma_chan->device->dev, host->data->sg,
-			 host->data->sg_len, dir_data);
-	if (len > 0) {
-		desc = dmaengine_prep_slave_sg(dma_chan, host->data->sg,
-					       len, dir_slave,
-					       DMA_PREP_INTERRUPT | DMA_CTRL_ACK);
-	} else {
+	sg_len = dma_map_sg(dma_chan->device->dev, data->sg,
+			    data->sg_len, dir_data);
+	if (!sg_len) {
 		dev_err(mmc_dev(host->mmc), "dma_map_sg returned zero length\n");
-	}
-	if (desc) {
-		unsigned long flags;
-		spin_lock_irqsave(&host->lock, flags);
-		bcm2835_mmc_unsignal_irqs(host, SDHCI_INT_DATA_AVAIL |
-						    SDHCI_INT_SPACE_AVAIL);
-		host->tx_desc = desc;
-		desc->callback = bcm2835_mmc_dma_complete;
-		desc->callback_param = host;
-		spin_unlock_irqrestore(&host->lock, flags);
-		dmaengine_submit(desc);
-		dma_async_issue_pending(dma_chan);
-	} else {
-		dma_unmap_sg(dma_chan->device->dev, host->data->sg, len, dir_data);
+		bcm2835_mmc_dma_fail(host, -EIO);
+		return;
 	}
 
+	desc = dmaengine_prep_slave_sg(dma_chan, data->sg, sg_len, dir_slave,
+				       DMA_PREP_INTERRUPT | DMA_CTRL_ACK);
+	if (!desc) {
+		dev_err(mmc_dev(host->mmc), "failed to prepare DMA descriptor\n");
+		err = -ENOMEM;
+		goto err_unmap;
+	}
+
+	spin_lock_irqsave(&host->lock, flags);
+	bcm2835_mmc_unsignal_irqs(host, SDHCI_INT_DATA_AVAIL |
+					    SDHCI_INT_SPACE_AVAIL);
+	host->tx_desc = desc;
+	desc->callback = bcm2835_mmc_dma_complete;
+	desc->callback_param = host;
+	spin_unlock_irqrestore(&host->lock, flags);
+
+	cookie = dmaengine_submit(desc);
+	if (dma_submit_error(cookie)) {
+		dev_err(mmc_dev(host->mmc), "failed to submit DMA descriptor\n");
+		err = cookie;
+		goto err_unmap;
+	}
+	dma_async_issue_pending(dma_chan);
+	return;
+
+err_unmap:
+	dma_unmap_sg(dma_chan->device->dev, data->sg, data->sg_len, dir_data);
+	bcm2835_mmc_dma_fail(host, err);
 }
 
 
