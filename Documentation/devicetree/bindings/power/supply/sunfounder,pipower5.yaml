@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/supply/sunfounder,pipower5.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: SunFounder PiPower5 power management board
+
+maintainers:
+  - SunFounder <service@sunfounder.com>
+
+description: |
+  I2C-attached power management board for the Raspberry Pi providing battery
+  charging, power path telemetry and a power button.
+
+properties:
+  compatible:
+    const: sunfounder,pipower5
+
+  reg:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+
+additionalProperties: false
+
+examples:
+  - |
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        power@5c {
+            compatible = "sunfounder,pipower5";
+            reg = <0x5c>;
+        };
+    };
