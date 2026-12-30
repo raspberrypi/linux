@@ -234,8 +234,8 @@ static void smb_direct_disconnect_rdma_work(struct work_struct *work)
 	struct smbdirect_socket *sc =
 		container_of(work, struct smbdirect_socket, disconnect_work);
 
-	if (sc->first_error == 0)
-		sc->first_error = -ECONNABORTED;
+	if (READ_ONCE(sc->first_error) == 0)
+		WRITE_ONCE(sc->first_error, -ECONNABORTED);
 
 	/*
 	 * make sure this and other work is not queued again
@@ -246,6 +246,9 @@ static void smb_direct_disconnect_rdma_work(struct work_struct *work)
 	disable_work(&sc->recv_io.posted.refill_work);
 	disable_delayed_work(&sc->idle.timer_work);
 	disable_work(&sc->idle.immediate_work);
+
+	/* Pairs with smp_rmb() in __SMBDIRECT_CHECK_STATUS_FAILED(). */
+	smp_wmb();
 
 	switch (sc->status) {
 	case SMBDIRECT_SOCKET_NEGOTIATE_NEEDED:
@@ -290,8 +293,8 @@ static void smb_direct_disconnect_rdma_work(struct work_struct *work)
 static void
 smb_direct_disconnect_rdma_connection(struct smbdirect_socket *sc)
 {
-	if (sc->first_error == 0)
-		sc->first_error = -ECONNABORTED;
+	if (READ_ONCE(sc->first_error) == 0)
+		WRITE_ONCE(sc->first_error, -ECONNABORTED);
 
 	/*
 	 * make sure other work (than disconnect_work) is
@@ -301,6 +304,9 @@ smb_direct_disconnect_rdma_connection(struct smbdirect_socket *sc)
 	disable_work(&sc->recv_io.posted.refill_work);
 	disable_work(&sc->idle.immediate_work);
 	disable_delayed_work(&sc->idle.timer_work);
+
+	/* Pairs with smp_rmb() in __SMBDIRECT_CHECK_STATUS_FAILED(). */
+	smp_wmb();
 
 	switch (sc->status) {
 	case SMBDIRECT_SOCKET_RESOLVE_ADDR_FAILED:
@@ -1423,8 +1429,9 @@ static int smb_direct_post_send_data(struct smbdirect_socket *sc,
 					       sc->status != SMBDIRECT_SOCKET_CONNECTED);
 		if (sc->status != SMBDIRECT_SOCKET_CONNECTED)
 			ret = -ENOTCONN;
+		/* we already have a send credit to give back */
 		if (ret < 0)
-			goto credit_failed;
+			goto header_failed;
 
 		new_credits = manage_credits_prior_sending(sc);
 	}

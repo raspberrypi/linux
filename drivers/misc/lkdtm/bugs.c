@@ -420,11 +420,13 @@ struct lkdtm_annotated {
 	int array[] __counted_by(count);
 };
 
-static volatile int fam_count = 4;
+static int fam_count = 4;
 
 static void lkdtm_FAM_BOUNDS(void)
 {
 	struct lkdtm_annotated *inst;
+
+	OPTIMIZER_HIDE_VAR(fam_count);
 
 	inst = kzalloc(struct_size(inst, array, fam_count + 1), GFP_KERNEL);
 	if (!inst) {

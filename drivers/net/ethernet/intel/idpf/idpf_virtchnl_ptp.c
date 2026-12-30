@@ -556,6 +556,10 @@ idpf_ptp_get_tx_tstamp_async_handler(struct idpf_adapter *adapter,
 	u32 vport_id;
 	int err = 0;
 
+	/* The Tx timestamp trackers are released on remove and shutdown */
+	if (test_bit(IDPF_REMOVE_IN_PROG, adapter->flags))
+		return 0;
+
 	recv_tx_tstamp_msg = ctlq_msg->ctx.indirect.payload->va;
 	vport_id = le32_to_cpu(recv_tx_tstamp_msg->vport_id);
 

@@ -767,7 +767,6 @@ static int init_versalnet(struct mc_priv *priv, struct platform_device *pdev)
 	u32 num_chans, rank, dwidth, config;
 	struct edac_mc_layer layers[2];
 	struct mem_ctl_info *mci;
-	char name[32];
 	struct device *dev;
 	enum dev_type dt;
 	int rc, i;
@@ -804,49 +803,64 @@ static int init_versalnet(struct mc_priv *priv, struct platform_device *pdev)
 		layers[1].is_virt_csrow = false;
 
 		rc = -ENOMEM;
+		dev = kzalloc(sizeof(*dev), GFP_KERNEL);
+		if (!dev)
+			goto err_alloc;
+
+		dev->release = versal_edac_release;
+		device_initialize(dev);
+
+		rc = dev_set_name(dev, "versal-net-ddrmc5-edac-%d", i);
+		if (rc)
+			goto err_put_dev;
+
+		rc = device_add(dev);
+		if (rc)
+			goto err_put_dev;
+
 		mci = edac_mc_alloc(i, ARRAY_SIZE(layers), layers,
 				    sizeof(struct mc_priv));
 		if (!mci) {
 			edac_printk(KERN_ERR, EDAC_MC, "Failed memory allocation for MC%d\n", i);
-			goto err_alloc;
+			rc = -ENOMEM;
+			goto err_dev_del;
+		}
+
+		mci->pdev = dev;
+		mc_init(mci, dev);
+
+		rc = edac_mc_add_mc(mci);
+		if (rc) {
+			edac_printk(KERN_ERR, EDAC_MC, "Failed to register MC%d with EDAC core\n", i);
+			goto err_mc_free;
 		}
 
 		priv->mci[i] = mci;
 		priv->dwidth = dt;
 
-		dev = kzalloc(sizeof(*dev), GFP_KERNEL);
-		dev->release = versal_edac_release;
-		sprintf(name, "versal-net-ddrmc5-edac-%d", i);
-		dev->init_name = name;
-		rc = device_register(dev);
-		if (rc)
-			goto err_alloc;
-
-		mci->pdev = dev;
-
 		platform_set_drvdata(pdev, priv);
-
-		mc_init(mci, dev);
-		rc = edac_mc_add_mc(mci);
-		if (rc) {
-			edac_printk(KERN_ERR, EDAC_MC, "Failed to register MC%d with EDAC core\n", i);
-			goto err_alloc;
-		}
 	}
 	return 0;
 
+err_mc_free:
+	edac_mc_free(mci);
+err_dev_del:
+	device_del(dev);
+err_put_dev:
+	put_device(dev);
 err_alloc:
 	while (i--) {
 		mci = priv->mci[i];
 		if (!mci)
 			continue;
 
-		if (mci->pdev) {
-			device_unregister(mci->pdev);
-			edac_mc_del_mc(mci->pdev);
-		}
+		dev = mci->pdev;
+		if (dev)
+			edac_mc_del_mc(dev);
 
 		edac_mc_free(mci);
+		if (dev)
+			device_unregister(dev);
 	}
 
 	return rc;
@@ -855,15 +869,19 @@ err_alloc:
 static void remove_versalnet(struct mc_priv *priv)
 {
 	struct mem_ctl_info *mci;
+	struct device *dev;
 	int i;
 
 	for (i = 0; i < NUM_CONTROLLERS; i++) {
-		device_unregister(priv->mci[i]->pdev);
-		mci = edac_mc_del_mc(priv->mci[i]->pdev);
-		if (!mci)
+		dev = priv->mci[i]->pdev;
+		mci = edac_mc_del_mc(dev);
+		if (!mci) {
+			device_unregister(dev);
 			return;
+		}
 
 		edac_mc_free(mci);
+		device_unregister(dev);
 	}
 }
 

@@ -3750,7 +3750,7 @@ validate_ntransact(char *buf, char **ppparm, char **ppdata,
 
 	bcc = get_bcc(&pSMBr->hdr);
 	end_buf = 2 /* sizeof byte count */ + bcc + (char *)&pSMBr->ByteCount;
-	buflen = end_buf - buf;
+	buflen = end_buf - (char *)&pSMBr->hdr.Protocol;
 
 	data_offset = le32_to_cpu(pSMBr->DataOffset);
 	data_count = le32_to_cpu(pSMBr->DataCount);
@@ -3776,8 +3776,8 @@ validate_ntransact(char *buf, char **ppparm, char **ppdata,
 		return -EINVAL;
 	}
 
-	*ppparm = buf + parm_offset;
-	*ppdata = buf + data_offset;
+	*ppparm = (char *)&pSMBr->hdr.Protocol + parm_offset;
+	*ppdata = (char *)&pSMBr->hdr.Protocol + data_offset;
 	*pdatalen = data_count;
 	*pparmlen = parm_count;
 	return 0;
