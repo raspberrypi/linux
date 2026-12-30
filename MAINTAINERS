@@ -24853,6 +24853,13 @@ L:	netdev@vger.kernel.org
 S:	Maintained
 F:	drivers/net/ethernet/dlink/sundance.c
 
+SUNFOUNDER PIPOWER5 POWER SUPPLY DRIVER
+M:	SunFounder <service@sunfounder.com>
+L:	linux-pm@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/power/supply/sunfounder,pipower5.yaml
+F:	drivers/power/supply/pipower5.c
+
 SUNPLUS ETHERNET DRIVER
 M:	Wells Lu <wellslutw@gmail.com>
 L:	netdev@vger.kernel.org

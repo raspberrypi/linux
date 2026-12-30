@@ -326,6 +326,7 @@ dtbo-$(CONFIG_ARCH_BCM2835) += \
 	ssd1351-spi.dtbo \
 	starvis2.dtbo \
 	sunfounder-pipower3.dtbo \
+	sunfounder-pipower5.dtbo \
 	sunfounder-pironman5.dtbo \
 	superaudioboard.dtbo \
 	sx150x.dtbo \
