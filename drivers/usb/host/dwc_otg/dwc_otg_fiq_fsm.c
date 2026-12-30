@@ -602,9 +602,23 @@ static int notrace noinline fiq_fsm_do_sof(struct fiq_state *state, int num_chan
 
 		case FIQ_NP_SSPLIT_RETRY:
 		case FIQ_NP_IN_CSPLIT_RETRY:
-		case FIQ_NP_OUT_CSPLIT_RETRY:
+		case FIQ_NP_OUT_CSPLIT_RETRY: {
+			void *hc_regs = state->dwc_regs_base + HC_START + (HC_OFFSET * n);
+			hcint_data_t hcint = { .d32 = FIQ_READ(hc_regs + HCINT) };
+			hcchar_data_t hcchar = { .d32 = FIQ_READ(hc_regs + HCCHAR) };
+
+			/*
+			 * Only kick an idle channel. If the previous split is
+			 * still running, or has halted and its interrupt is
+			 * waiting for fiq_fsm_do_hcintr(), restarting it here
+			 * issues the split twice and corrupts the transfer
+			 * size and data toggle.
+			 */
+			if (hcchar.b.chen || hcint.b.chhltd)
+				break;
 			fiq_fsm_restart_channel(state, n, 0);
 			break;
+		}
 
 		case FIQ_HS_ISOC_SLEEPING:
 			/* Is it time to wake this channel yet? */
