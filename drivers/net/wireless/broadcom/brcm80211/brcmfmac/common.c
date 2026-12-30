@@ -467,6 +467,7 @@ int brcmf_c_preinit_dcmds(struct brcmf_if *ifp)
 
 		err = brcmf_fil_iovar_data_set(ifp, "event_msgs_ext",
 					       eventmask_msg, msglen);
+		kfree(eventmask_msg);
 		if (err) {
 			brcmf_err("Set event_msgs_ext error (%d)\n", err);
 			goto done;
