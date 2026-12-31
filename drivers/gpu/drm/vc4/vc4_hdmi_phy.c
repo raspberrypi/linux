@@ -726,7 +726,7 @@ static const struct vc6_phy_settings vc6_hdmi_phy_settings[] = {
 		},
 	},
 	{
-		222000001, 297000000,
+		222000001, 340000000,
 		{
 			{
 				/* 200mA and 180mA ?! */
@@ -798,7 +798,7 @@ static const struct vc6_phy_settings vc6_hdmi_phy_settings[] = {
 		},
 	},
 	{
-		297000001, 597000044,
+		340000001, 597000044,
 		{
 			{
 				/* 200mA */
