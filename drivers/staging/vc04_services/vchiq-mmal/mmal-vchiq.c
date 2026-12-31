@@ -255,6 +255,7 @@ static void buffer_work_cb(struct work_struct *work)
 {
 	struct mmal_msg_context *msg_context =
 		container_of(work, struct mmal_msg_context, u.bulk.work);
+	struct vchiq_mmal_port *port = msg_context->u.bulk.port;
 	struct mmal_buffer *buffer = msg_context->u.bulk.buffer;
 
 	if (!buffer) {
@@ -269,16 +270,24 @@ static void buffer_work_cb(struct work_struct *work)
 	buffer->pts = msg_context->u.bulk.pts;
 	buffer->cmd = msg_context->u.bulk.cmd;
 
-	if (!buffer->cmd)
-		atomic_dec(&msg_context->u.bulk.port->buffers_with_vpu);
+	if (!buffer->cmd) {
+		/* Keep callbacks_in_progress set until the driver's callback
+		 * has finished so that wait_idle can synchronise with it.
+		 */
+		atomic_inc(&port->callbacks_in_progress);
+		atomic_dec(&port->buffers_with_vpu);
+	}
 
-	msg_context->u.bulk.port->buffer_cb(msg_context->u.bulk.instance,
-					    msg_context->u.bulk.port,
-					    msg_context->u.bulk.status,
-					    msg_context->u.bulk.buffer);
+	port->buffer_cb(msg_context->u.bulk.instance, port,
+			msg_context->u.bulk.status,
+			msg_context->u.bulk.buffer);
 
-	if (buffer->cmd)
-		mutex_unlock(&msg_context->u.bulk.port->event_context_mutex);
+	if (buffer->cmd) {
+		mutex_unlock(&port->event_context_mutex);
+	} else {
+		atomic_dec(&port->callbacks_in_progress);
+		wake_up(&port->buffer_wait);
+	}
 }
 
 /* workqueue scheduled callback to handle receiving buffers
@@ -465,8 +474,10 @@ buffer_from_host(struct vchiq_mmal_instance *instance,
 	ret = vchiq_queue_kernel_message(instance->vchiq_instance, instance->service_handle, &m,
 					 sizeof(struct mmal_msg_header) +
 					 sizeof(m.u.buffer_from_host));
-	if (ret)
+	if (ret) {
 		atomic_dec(&port->buffers_with_vpu);
+		wake_up(&port->buffer_wait);
+	}
 
 	vchiq_release_service(instance->vchiq_instance, instance->service_handle);
 
@@ -1659,6 +1670,16 @@ int vchiq_mmal_port_disable(struct vchiq_mmal_instance *instance,
 }
 EXPORT_SYMBOL_GPL(vchiq_mmal_port_disable);
 
+long vchiq_mmal_port_wait_idle(struct vchiq_mmal_port *port,
+			       unsigned long timeout)
+{
+	return wait_event_timeout(port->buffer_wait,
+				  !atomic_read(&port->buffers_with_vpu) &&
+				  !atomic_read(&port->callbacks_in_progress),
+				  timeout);
+}
+EXPORT_SYMBOL_GPL(vchiq_mmal_port_wait_idle);
+
 /* ports will be connected in a tunneled manner so data buffers
  * are not handled by client.
  */
@@ -1927,6 +1948,9 @@ int vchiq_mmal_component_init(struct vchiq_mmal_instance *instance,
 	component->control.component = component;
 	spin_lock_init(&component->control.slock);
 	INIT_LIST_HEAD(&component->control.buffers);
+	atomic_set(&component->control.buffers_with_vpu, 0);
+	atomic_set(&component->control.callbacks_in_progress, 0);
+	init_waitqueue_head(&component->control.buffer_wait);
 	ret = port_info_get(instance, &component->control);
 	if (ret < 0)
 		goto release_component;
@@ -1938,6 +1962,9 @@ int vchiq_mmal_component_init(struct vchiq_mmal_instance *instance,
 		component->input[idx].component = component;
 		spin_lock_init(&component->input[idx].slock);
 		INIT_LIST_HEAD(&component->input[idx].buffers);
+		atomic_set(&component->input[idx].buffers_with_vpu, 0);
+		atomic_set(&component->input[idx].callbacks_in_progress, 0);
+		init_waitqueue_head(&component->input[idx].buffer_wait);
 		ret = port_info_get(instance, &component->input[idx]);
 		if (ret < 0)
 			goto release_component;
@@ -1950,6 +1977,9 @@ int vchiq_mmal_component_init(struct vchiq_mmal_instance *instance,
 		component->output[idx].component = component;
 		spin_lock_init(&component->output[idx].slock);
 		INIT_LIST_HEAD(&component->output[idx].buffers);
+		atomic_set(&component->output[idx].buffers_with_vpu, 0);
+		atomic_set(&component->output[idx].callbacks_in_progress, 0);
+		init_waitqueue_head(&component->output[idx].buffer_wait);
 		ret = port_info_get(instance, &component->output[idx]);
 		if (ret < 0)
 			goto release_component;
@@ -1962,6 +1992,9 @@ int vchiq_mmal_component_init(struct vchiq_mmal_instance *instance,
 		component->clock[idx].component = component;
 		spin_lock_init(&component->clock[idx].slock);
 		INIT_LIST_HEAD(&component->clock[idx].buffers);
+		atomic_set(&component->clock[idx].buffers_with_vpu, 0);
+		atomic_set(&component->clock[idx].callbacks_in_progress, 0);
+		init_waitqueue_head(&component->clock[idx].buffer_wait);
 		ret = port_info_get(instance, &component->clock[idx]);
 		if (ret < 0)
 			goto release_component;

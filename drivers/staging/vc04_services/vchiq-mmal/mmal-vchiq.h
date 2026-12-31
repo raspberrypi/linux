@@ -16,6 +16,8 @@
 #ifndef MMAL_VCHIQ_H
 #define MMAL_VCHIQ_H
 
+#include <linux/wait.h>
+
 #include "mmal-common.h"
 #include "mmal-msg-format.h"
 
@@ -76,6 +78,10 @@ struct vchiq_mmal_port {
 
 	/* Count of buffers the VPU has yet to return */
 	atomic_t buffers_with_vpu;
+	/* Count of buffer completion callbacks currently executing */
+	atomic_t callbacks_in_progress;
+	/* Wait queue for buffers returned from the VPU */
+	wait_queue_head_t buffer_wait;
 	/* callback on buffer completion */
 	vchiq_mmal_buffer_cb buffer_cb;
 	/* callback context */
@@ -133,6 +139,13 @@ int vchiq_mmal_port_enable(struct vchiq_mmal_instance *instance,
  */
 int vchiq_mmal_port_disable(struct vchiq_mmal_instance *instance,
 			    struct vchiq_mmal_port *port);
+
+/* wait for all buffers submitted to a port to be returned from the VPU and
+ * their completion callbacks to finish. The port should have been disabled
+ * first so that no new buffers can be submitted.
+ */
+long vchiq_mmal_port_wait_idle(struct vchiq_mmal_port *port,
+			       unsigned long timeout);
 
 int vchiq_mmal_port_parameter_set(struct vchiq_mmal_instance *instance,
 				  struct vchiq_mmal_port *port,
