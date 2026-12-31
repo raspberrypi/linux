@@ -1173,13 +1173,21 @@ static void vc4_dsi_bridge_pre_enable(struct drm_bridge *bridge,
 	vc4_dsi_ulps(dsi, false);
 
 	if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO) {
-		DSI_PORT_WRITE(DISP0_CTRL,
-			       VC4_SET_FIELD(dsi->divider,
-					     DSI_DISP0_PIX_CLK_DIV) |
-			       VC4_SET_FIELD(dsi->format, DSI_DISP0_PFORMAT) |
-			       VC4_SET_FIELD(DSI_DISP0_LP_STOP_PERFRAME,
-					     DSI_DISP0_LP_STOP_CTRL) |
-			       DSI_DISP0_ST_END);
+		u32 disp0_ctrl = VC4_SET_FIELD(dsi->divider, DSI_DISP0_PIX_CLK_DIV) |
+				 VC4_SET_FIELD(dsi->format, DSI_DISP0_PFORMAT) |
+				 VC4_SET_FIELD(DSI_DISP0_LP_STOP_PERFRAME,
+					       DSI_DISP0_LP_STOP_CTRL);
+
+		/* Sync pulses: start and end sync packets. Sync events: start only. */
+		if (dsi->mode_flags & MIPI_DSI_MODE_VIDEO_SYNC_PULSE)
+			disp0_ctrl |= DSI_DISP0_ST_END;
+		/* Blanking packets in HFP / HBP unless the panel allows LP there. */
+		if (!(dsi->mode_flags & MIPI_DSI_MODE_VIDEO_NO_HFP))
+			disp0_ctrl |= DSI_DISP_HFP_CTRL;
+		if (!(dsi->mode_flags & MIPI_DSI_MODE_VIDEO_NO_HBP))
+			disp0_ctrl |= DSI_DISP_HBP_CTRL;
+
+		DSI_PORT_WRITE(DISP0_CTRL, disp0_ctrl);
 	} else {
 		DSI_PORT_WRITE(DISP0_CTRL,
 			       DSI_DISP0_COMMAND_MODE);
