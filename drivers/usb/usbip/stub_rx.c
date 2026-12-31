@@ -483,6 +483,16 @@ static void stub_recv_cmd_submit(struct stub_device *sdev,
 		return;
 
 	/*
+	 * The USB/IP protocol specifies 0xffffffff (-1) in number_of_packets
+	 * for non-isochronous transfers, and some clients (e.g. usbip-win2)
+	 * follow that literally. Do not propagate the wire value into URBs
+	 * for non-isochronous pipes: HCDs such as dwc_otg use the field to
+	 * size allocations and may write out of bounds.
+	 */
+	if (!usb_pipeisoc(pipe))
+		pdu->u.cmd_submit.number_of_packets = 0;
+
+	/*
 	 * Smatch reported the error case where use_sg is true and buf_len is 0.
 	 * In this case, It adds SDEV_EVENT_ERROR_MALLOC and stub_priv will be
 	 * released by stub event handler and connection will be shut down.
