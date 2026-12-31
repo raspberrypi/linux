@@ -598,6 +598,8 @@ patternProperties:
     description: Freecom Gmbh
   "^freemobile,.*":
     description: Free Mobile
+  "^freenove,.*":
+    description: Freenove
   "^frida,.*":
     description: Shenzhen Frida LCD Co., Ltd.
   "^friendlyarm,.*":
