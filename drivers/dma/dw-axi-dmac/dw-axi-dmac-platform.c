@@ -1379,8 +1379,15 @@ static int dma_chan_terminate_all(struct dma_chan *dchan)
 
 	axi_chan_disable(chan);
 
+	/*
+	 * Give the channel a brief chance to stop on its own, then abort it.
+	 * A channel stalled waiting for a peripheral handshake never clears
+	 * its enable bit on disable (observed on RP1 with an I2S playback
+	 * channel), and this runs in atomic context, so a long poll blocks
+	 * interrupts and can stall other CPUs for tens of milliseconds.
+	 */
 	ret = readl_poll_timeout_atomic(chan->chip->regs + DMAC_CHEN, val,
-					!(val & chan_active), 1000, 50000);
+					!(val & chan_active), 10, 200);
 	if (ret == -ETIMEDOUT) {
 		/*
 		 * The channel is probably stalled waiting for a handshake
