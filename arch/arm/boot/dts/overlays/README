@@ -6687,6 +6687,18 @@ Load:   dtoverlay=waveshare-can-fd-hat-mode-b
 Params: <None>
 
 
+Name:   whisplay-plus
+Info:   PiSugar Whisplay Hat+ with 480x640 DSI display, GT911 touch and
+        ES8389 sound. Requires vc4-kms-v3d. Uses GPIO4, 6 and 13 for reset
+        and touch, GPIO22 for active-high 500 Hz PWM backlight and GPIO27
+        for Grove Port.X. The motion sensors share I2C1 with the codec.
+Load:   dtoverlay=whisplay-plus,<param>
+Params: display_dsi             Set to 1 for DSI1 (Pi 3B/3B+ and 4B).
+                                Defaults to DSI0 on Pi 5 and CM5.
+        port_x_uart             Route Grove Port.X to UART instead of I2C.
+                                Also enable the UART separately.
+
+
 Name:   wifimac
 Info:   Override the MAC address for the onboard WiFi. Not Pi 5.
 Load:   dtoverlay=wifimac,<param>=<val>

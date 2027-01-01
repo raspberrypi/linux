@@ -30,6 +30,12 @@ properties:
   "#sound-dai-cells":
     const: 0
 
+  vdda-supply:
+    description: Analog power supply.
+
+  vddd-supply:
+    description: Interface power supply.
+
 required:
   - compatible
   - reg
