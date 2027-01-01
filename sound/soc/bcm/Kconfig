@@ -304,6 +304,17 @@ config SND_PISOUND
 	help
 	  Say Y or M if you want to add support for Blokas Labs pisound.
 
+config SND_SOC_WHISPLAY_PLUS
+	tristate "PiSugar Whisplay Hat+ audio"
+	depends on OF && I2C
+	select SND_SOC_ES8389
+	help
+	  Enable playback and stereo microphone capture on the PiSugar
+	  Whisplay Hat+ with an ES8389 codec and a 24.576 MHz oscillator.
+	  The card provides calibrated speaker and microphone levels.
+	  To build this driver as a module, choose M here. The module
+	  will be called snd-soc-whisplay-plus.
+
 config SND_RPI_SIMPLE_SOUNDCARD
 	tristate "Support for Raspberry Pi simple soundcards"
 	help
