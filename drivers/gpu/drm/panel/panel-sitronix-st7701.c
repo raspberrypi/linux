@@ -128,6 +128,8 @@ struct st7701_panel_desc {
 	const u16	t3d_ns;		/* T3D in ns */
 	const bool	eot_en;
 
+	int		(*init_sequence)(struct st7701 *st7701);
+
 	/* GIP sequence, fully custom and undocumented. */
 	void		(*gip_sequence)(struct st7701 *st7701);
 };
@@ -633,6 +635,61 @@ static void txw210001b0_gip_sequence(struct st7701 *st7701)
 	ST7701_WRITE(st7701, MIPI_DCS_EXIT_SLEEP_MODE);
 }
 
+/* The ST7701P requires bank 3 setup and GIP programming before sleep out. */
+static int whisplay_plus_init_sequence(struct st7701 *st7701)
+{
+	struct mipi_dsi_multi_context ctx = { .dsi = st7701->dsi };
+
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x77, 0x01, 0x00, 0x00, 0x13);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xef, 0x08);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0x3a, 0x77);
+
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x77, 0x01, 0x00, 0x00, 0x10);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xc0, 0x4f, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xc1, 0x0c, 0x02);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xc2, 0x37, 0x06);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xb0, 0x40, 0xc3, 0x96, 0x0c, 0x12, 0x08, 0x07, 0x06,
+				     0x06, 0x20, 0x03, 0x92, 0x10, 0x66, 0xaf, 0x9d);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xb1, 0x40, 0xc3, 0x95, 0x0e, 0x11, 0x07, 0x0a, 0x09,
+				     0x09, 0x22, 0x05, 0x11, 0x0f, 0x28, 0xee, 0xd9);
+
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x77, 0x01, 0x00, 0x00, 0x11);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xb0, 0x3d);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xb1, 0x7f);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xb2, 0x89);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xb3, 0x80);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xb5, 0x49);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xb7, 0x85);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xb8, 0x23);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xc1, 0x78);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xc2, 0x78);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xd0, 0x88);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xe0, 0x00, 0x00, 0x02);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xe1, 0x07, 0xc0, 0x07, 0xc0, 0x06, 0xc0, 0x06, 0xc0,
+				     0x00, 0x24, 0x24);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xe2, 0x20, 0x20, 0x22, 0x22, 0x8d, 0xc0, 0x00, 0x00,
+				     0x8c, 0xc0, 0x00, 0x00, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xe3, 0x00, 0x00, 0x22, 0x22);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xe4, 0x44, 0x44);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xe5, 0x09, 0x91, 0x3c, 0xa0, 0x0b, 0x93, 0x3c, 0xa0,
+				     0x0d, 0x8d, 0x3c, 0xa0, 0x0f, 0x8f, 0x3c, 0xa0);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xe6, 0x00, 0x00, 0x22, 0x22);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xe7, 0x44, 0x44);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xe8, 0x08, 0x90, 0x3c, 0xa0, 0x0a, 0x92, 0x3c, 0xa0,
+				     0x0c, 0x8c, 0x3c, 0xa0, 0x0e, 0x8e, 0x3c, 0xa0);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xeb, 0x02, 0x01, 0xe4, 0xe4, 0x88, 0x00, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xed, 0xff, 0x04, 0x56, 0x7f, 0xba, 0x2f, 0xff, 0xff,
+				     0xff, 0xff, 0xf2, 0xab, 0xf7, 0x65, 0x40, 0xff);
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xef, 0x08, 0x08, 0x08, 0x45, 0x3f, 0x54);
+
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x77, 0x01, 0x00, 0x00, 0x00);
+
+	mipi_dsi_dcs_exit_sleep_mode_multi(&ctx);
+	mipi_dsi_msleep(&ctx, st7701->sleep_delay);
+
+	return ctx.accum_err;
+}
+
 static int st7701_prepare(struct drm_panel *panel)
 {
 	struct st7701 *st7701 = panel_to_st7701(panel);
@@ -649,6 +706,16 @@ static int st7701_prepare(struct drm_panel *panel)
 	gpiod_set_value(st7701->reset, 1);
 	msleep(150);
 
+	if (st7701->desc->init_sequence) {
+		ret = st7701->desc->init_sequence(st7701);
+		if (ret) {
+			gpiod_set_value(st7701->reset, 0);
+			regulator_bulk_disable(ARRAY_SIZE(st7701->supplies),
+					       st7701->supplies);
+		}
+		return ret;
+	}
+
 	st7701_init_sequence(st7701);
 
 	if (st7701->desc->gip_sequence)
@@ -663,6 +730,14 @@ static int st7701_prepare(struct drm_panel *panel)
 static int st7701_enable(struct drm_panel *panel)
 {
 	struct st7701 *st7701 = panel_to_st7701(panel);
+
+	if (st7701->desc->init_sequence) {
+		struct mipi_dsi_multi_context ctx = { .dsi = st7701->dsi };
+
+		mipi_dsi_dcs_set_display_on_multi(&ctx);
+		mipi_dsi_msleep(&ctx, 20);
+		return ctx.accum_err;
+	}
 
 	ST7701_WRITE(st7701, MIPI_DCS_SET_DISPLAY_ON, 0x00);
 
@@ -853,6 +928,29 @@ static const struct st7701_panel_desc ts8550b_desc = {
 	.t3d_ns = 10400,
 	.eot_en = true,
 	.gip_sequence = ts8550b_gip_sequence,
+};
+
+static const struct drm_display_mode whisplay_plus_mode = {
+	.clock = 26800,
+	.hdisplay = 480,
+	.hsync_start = 480 + 30,
+	.hsync_end = 480 + 30 + 12,
+	.htotal = 480 + 30 + 12 + 30,
+	.vdisplay = 640,
+	.vsync_start = 640 + 20,
+	.vsync_end = 640 + 20 + 4,
+	.vtotal = 640 + 20 + 4 + 20,
+	.width_mm = 43,
+	.height_mm = 57,
+	.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
+	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
+};
+
+static const struct st7701_panel_desc whisplay_plus_desc = {
+	.mode = &whisplay_plus_mode,
+	.lanes = 2,
+	.format = MIPI_DSI_FMT_RGB888,
+	.init_sequence = whisplay_plus_init_sequence,
 };
 
 static const struct drm_display_mode dmt028vghmcmi_1a_mode = {
@@ -1634,6 +1732,7 @@ static const struct of_device_id st7701_dsi_of_match[] = {
 	{ .compatible = "anbernic,rg-arc-panel", .data = &rg_arc_desc },
 	{ .compatible = "densitron,dmt028vghmcmi-1a", .data = &dmt028vghmcmi_1a_desc },
 	{ .compatible = "elida,kd50t048a", .data = &kd50t048a_desc },
+	{ .compatible = "pisugar,whisplay-plus-panel", .data = &whisplay_plus_desc },
 	{ .compatible = "techstar,ts8550b", .data = &ts8550b_desc },
 	{ .compatible = "winstar,wf40eswaa6mnn0", .data = &wf40eswaa6mnn0_desc },
 	{ }
