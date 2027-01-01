@@ -1502,15 +1502,17 @@ static int bcm2835_probe(struct platform_device *pdev)
 	host->dma_chan = NULL;
 	host->dma_desc = NULL;
 
-	host->dma_chan_rxtx = dma_request_chan(dev, "rx-tx");
-	if (IS_ERR(host->dma_chan_rxtx)) {
-		ret = PTR_ERR(host->dma_chan_rxtx);
-		host->dma_chan_rxtx = NULL;
+	if (allow_dma) {
+		host->dma_chan_rxtx = dma_request_chan(dev, "rx-tx");
+		if (IS_ERR(host->dma_chan_rxtx)) {
+			ret = PTR_ERR(host->dma_chan_rxtx);
+			host->dma_chan_rxtx = NULL;
 
-		if (ret == -EPROBE_DEFER)
-			goto err;
+			if (ret == -EPROBE_DEFER)
+				goto err;
 
-		/* Ignore errors to fall back to PIO mode */
+			/* Ignore errors to fall back to PIO mode */
+		}
 	}
 
 	fw = rpi_firmware_get(
