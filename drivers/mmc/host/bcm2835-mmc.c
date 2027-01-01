@@ -354,6 +354,7 @@ static void bcm2835_mmc_dma_complete(void *param)
 		     dir_data);
 		if (host->data->flags & MMC_DATA_WRITE) {
 			host->use_dma = false;
+			host->blocks = 0;
 		} else {
 			host->dma_done = true;
 			if (host->data_end_seen || host->data->error) {
