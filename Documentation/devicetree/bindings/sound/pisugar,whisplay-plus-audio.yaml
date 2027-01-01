@@ -7,7 +7,7 @@ $schema: http://devicetree.org/meta-schemas/core.yaml#
 title: PiSugar Whisplay Hat+ ES8389 audio
 
 maintainers:
-  - JdaieLin <490844515@qq.com>
+  - JdaieLin <pisugar.zero@gmail.com>
 
 properties:
   compatible:
