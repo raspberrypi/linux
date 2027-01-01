@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	dsi_frag: fragment@0 {
+		target = <&dsi0>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			port {
+				dsi_out: endpoint {
+					remote-endpoint = <&panel_in>;
+				};
+			};
+
+			panel@0 {
+				compatible = "pisugar,whisplay-plus-panel", "sitronix,st7701";
+				reg = <0>;
+				VCC-supply = <&vdd_3v3_reg>;
+				IOVCC-supply = <&vdd_3v3_reg>;
+				reset-gpios = <&gpio 4 GPIO_ACTIVE_HIGH>;
+				backlight = <&pwm_bl>;
+
+				port {
+					panel_in: endpoint {
+						remote-endpoint = <&dsi_out>;
+					};
+				};
+			};
+		};
+	};
+
+	i2c_frag: fragment@1 {
+		target = <&i2c_csi_dsi0>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			touchscreen@5d {
+				compatible = "goodix,gt911";
+				reg = <0x5d>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&touch_pins>;
+				interrupt-parent = <&gpio>;
+				interrupts = <13 IRQ_TYPE_EDGE_FALLING>;
+				irq-gpios = <&gpio 13 GPIO_ACTIVE_HIGH>;
+				reset-gpios = <&gpio 6 GPIO_ACTIVE_HIGH>;
+				touchscreen-size-x = <480>;
+				touchscreen-size-y = <640>;
+				touchscreen-inverted-x;
+				touchscreen-inverted-y;
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&gpio>;
+		__overlay__ {
+			touch_pins: whisplay-touch-pins {
+				brcm,pins = <6 13>;
+				brcm,function = <0 0>;
+				brcm,pull = <2 2>;
+			};
+		};
+	};
+
+	fragment@3 {
+		target = <&i2c0if>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@4 {
+		target = <&i2c0mux>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@5 {
+		target-path = "/";
+		__overlay__ {
+			bl_pwm: pwm-22 {
+				compatible = "pwm-gpio";
+				#pwm-cells = <3>;
+				gpios = <&gpio 22 GPIO_ACTIVE_HIGH>;
+			};
+
+			pwm_bl: whisplay-backlight {
+				compatible = "pwm-backlight";
+				pwms = <&bl_pwm 0 2000000 0>;
+				brightness-levels = <0 100>;
+				num-interpolated-steps = <100>;
+				default-brightness-level = <100>;
+			};
+		};
+	};
+
+	fragment@6 {
+		target = <&i2s_clk_producer>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@7 {
+		target-path = "/";
+		__overlay__ {
+			es8389_mclk: whisplay-mclk {
+				compatible = "fixed-clock";
+				#clock-cells = <0>;
+				clock-frequency = <24576000>;
+			};
+		};
+	};
+
+	fragment@8 {
+		target = <&i2c1>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			es8389: codec@10 {
+				compatible = "everest,es8389";
+				reg = <0x10>;
+				#sound-dai-cells = <0>;
+				clocks = <&es8389_mclk>;
+				clock-names = "mclk";
+				vddd-supply = <&vdd_3v3_reg>;
+				vdda-supply = <&vdd_3v3_reg>;
+			};
+
+			magnetometer@2c {
+				compatible = "qst,qmc5883p";
+				reg = <0x2c>;
+			};
+
+			imu@6b {
+				compatible = "qst,qmi8658b";
+				reg = <0x6b>;
+			};
+		};
+	};
+
+	fragment@9 {
+		target = <&sound>;
+		__overlay__ {
+			compatible = "pisugar,whisplay-plus-audio";
+			i2s-controller = <&i2s_clk_producer>;
+			audio-codec = <&es8389>;
+			status = "okay";
+		};
+	};
+
+	fragment@10 {
+		target = <&gpio>;
+		__overlay__ {
+			port_x: grove-port-x-select {
+				gpio-hog;
+				gpios = <27 GPIO_ACTIVE_HIGH>;
+				output-low;
+				line-name = "grove-port-x-select";
+			};
+		};
+	};
+
+	__overrides__ {
+		port_x_uart = <&port_x>,"gpios:4";
+		display_dsi = <&dsi_frag>,"target:0{0=",<&dsi0>,",1=",<&dsi1>,"}",
+			      <&i2c_frag>,"target:0{0=",<&i2c_csi_dsi0>,",1=",<&i2c_csi_dsi>,"}";
+	};
+};
