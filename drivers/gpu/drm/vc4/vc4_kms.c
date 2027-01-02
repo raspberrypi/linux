@@ -419,11 +419,24 @@ static bool vc4_atomic_needs_modeset(struct drm_atomic_state *state)
 	return false;
 }
 
+/*
+ * On BCM2712, a commit without a modeset only touches the HVS channels of its
+ * own CRTCs, and doesn't read the HVS state once it has started. It doesn't
+ * have to wait for page flips on other CRTCs.
+ */
+static bool vc4_commit_is_independent(struct vc4_dev *vc4,
+				      struct drm_atomic_state *state)
+{
+	return vc4->gen >= VC4_GEN_6_C && !vc4->firmware_kms &&
+	       !vc4_atomic_needs_modeset(state);
+}
+
 static void vc4_atomic_commit_tail(struct drm_atomic_state *state)
 {
 	struct drm_device *dev = state->dev;
 	struct vc4_dev *vc4 = to_vc4_dev(dev);
 	struct vc4_hvs *hvs = vc4->hvs;
+	bool independent = vc4_commit_is_independent(vc4, state);
 	struct vc4_hvs_state *new_hvs_state;
 	struct vc4_hvs_state *old_hvs_state;
 	unsigned int channel;
@@ -462,6 +475,15 @@ static void vc4_atomic_commit_tail(struct drm_atomic_state *state)
 
 		commit = old_hvs_state->fifo_state[channel].pending_commit;
 		if (!commit)
+			continue;
+
+		/*
+		 * Waiting here includes the other CRTC's vblank, which can
+		 * make this commit miss its own. The helpers have already
+		 * waited for earlier commits on the same CRTC.
+		 */
+		if (independent &&
+		    !old_hvs_state->fifo_state[channel].pending_modeset)
 			continue;
 
 		ret = drm_crtc_commit_wait(commit);
@@ -546,7 +568,9 @@ static int vc4_atomic_commit_setup(struct drm_atomic_state *state)
 {
 	struct drm_device *dev = state->dev;
 	struct vc4_dev *vc4 = to_vc4_dev(dev);
+	bool independent = vc4_commit_is_independent(vc4, state);
 	struct drm_crtc_state *crtc_state;
+	struct vc4_hvs_state *old_hvs_state;
 	struct vc4_hvs_state *hvs_state;
 	struct drm_crtc *crtc;
 	unsigned int i;
@@ -563,6 +587,24 @@ static int vc4_atomic_commit_setup(struct drm_atomic_state *state)
 	if (WARN_ON(IS_ERR(hvs_state)))
 		return PTR_ERR(hvs_state);
 
+	old_hvs_state = vc4_hvs_get_old_global_state(state);
+	if (WARN_ON(IS_ERR(old_hvs_state)))
+		return PTR_ERR(old_hvs_state);
+
+	/* Commits this one doesn't wait for are left for the next modeset. */
+	for (i = 0; independent && i < HVS_NUM_CHANNELS; i++) {
+		struct drm_crtc_commit *commit =
+			old_hvs_state->fifo_state[i].pending_commit;
+
+		if (!old_hvs_state->fifo_state[i].in_use || !commit)
+			continue;
+
+		hvs_state->fifo_state[i].pending_commit =
+			drm_crtc_commit_get(commit);
+		hvs_state->fifo_state[i].pending_modeset =
+			old_hvs_state->fifo_state[i].pending_modeset;
+	}
+
 	for_each_new_crtc_in_state(state, crtc, crtc_state, i) {
 		struct vc4_crtc_state *vc4_crtc_state =
 			to_vc4_crtc_state(crtc_state);
@@ -575,8 +617,12 @@ static int vc4_atomic_commit_setup(struct drm_atomic_state *state)
 		if (!hvs_state->fifo_state[channel].in_use)
 			continue;
 
+		if (hvs_state->fifo_state[channel].pending_commit)
+			drm_crtc_commit_put(hvs_state->fifo_state[channel].pending_commit);
+
 		hvs_state->fifo_state[channel].pending_commit =
 			drm_crtc_commit_get(crtc_state->commit);
+		hvs_state->fifo_state[channel].pending_modeset = !independent;
 	}
 
 	return 0;
