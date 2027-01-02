@@ -422,6 +422,7 @@ struct vc4_hvs_state {
 		unsigned in_use: 1;
 		unsigned long fifo_load;
 		struct drm_crtc_commit *pending_commit;
+		bool pending_modeset;
 	} fifo_state[HVS_NUM_CHANNELS];
 };
 
