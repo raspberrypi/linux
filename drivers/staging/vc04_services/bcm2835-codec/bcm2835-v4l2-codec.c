@@ -2490,8 +2490,10 @@ static int vidioc_decoder_cmd(struct file *file, void *priv,
 
 	switch (cmd->cmd) {
 	case V4L2_DEC_CMD_STOP:
-		if (q_data->eos_buffer_in_use)
+		if (q_data->eos_buffer_in_use) {
 			v4l2_err(&ctx->dev->v4l2_dev, "EOS buffers already in use\n");
+			return -EBUSY;
+		}
 		q_data->eos_buffer_in_use = true;
 
 		q_data->eos_buffer.mmal.buffer_size = 0;
@@ -2558,8 +2560,10 @@ static int vidioc_encoder_cmd(struct file *file, void *priv,
 
 	switch (cmd->cmd) {
 	case V4L2_ENC_CMD_STOP:
-		if (q_data->eos_buffer_in_use)
+		if (q_data->eos_buffer_in_use) {
 			v4l2_err(&ctx->dev->v4l2_dev, "EOS buffers already in use\n");
+			return -EBUSY;
+		}
 		q_data->eos_buffer_in_use = true;
 
 		q_data->eos_buffer.mmal.buffer_size = 0;
